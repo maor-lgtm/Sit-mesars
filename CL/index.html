@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1f24">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>מידות מהשטח</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== מסך הבית: רשימת פרויקטים ===== -->
+<section id="home" class="screen active">
+  <header class="topbar">
+    <h1>📐 מידות מהשטח</h1>
+  </header>
+
+  <div class="home-actions">
+    <label class="big-btn primary">
+      <span class="ico">📷</span>
+      <span>צילום חדש</span>
+      <input type="file" id="fileCamera" accept="image/*" capture="environment" hidden>
+    </label>
+    <label class="big-btn">
+      <span class="ico">🖼️</span>
+      <span>תמונה מהגלריה</span>
+      <input type="file" id="fileGallery" accept="image/*" hidden>
+    </label>
+  </div>
+
+  <h2 class="list-title">צילומים שמורים</h2>
+  <div id="projectList" class="project-list"></div>
+  <p id="emptyMsg" class="empty">עדיין אין צילומים. צלם תמונה מהשטח כדי להתחיל.</p>
+</section>
+
+<!-- ===== מסך העורך ===== -->
+<section id="editor" class="screen">
+  <header class="topbar editor-top">
+    <button class="icon-btn" id="btnBack" title="חזרה">→</button>
+    <input id="projName" class="proj-name" placeholder="שם הצילום / מיקום" autocomplete="off">
+    <button class="icon-btn" id="btnUndo" title="בטל">↶</button>
+    <button class="icon-btn" id="btnRedo" title="בצע שוב">↷</button>
+    <button class="icon-btn" id="btnMenu" title="אפשרויות">⋮</button>
+  </header>
+
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+    <canvas id="loupe" width="150" height="150"></canvas>
+    <div id="hint" class="hint"></div>
+    <div id="calibBadge" class="calib-badge" hidden></div>
+
+    <div id="selBar" class="sel-bar" hidden>
+      <button id="selEdit">✏️ עריכה</button>
+      <button id="selDelete">🗑️ מחיקה</button>
+    </div>
+
+    <div class="zoom-ctl">
+      <button id="btnZoomIn" title="הגדל">+</button>
+      <button id="btnFit" title="התאם למסך">⤢</button>
+      <button id="btnZoomOut" title="הקטן">−</button>
+    </div>
+  </div>
+
+  <nav class="toolbar">
+    <button class="tool active" data-tool="dim"><span>↔️</span>מידה</button>
+    <button class="tool" data-tool="text"><span>🔤</span>טקסט</button>
+    <button class="tool" data-tool="pan"><span>✋</span>הזזה</button>
+    <button class="tool-btn" id="btnExport"><span>💾</span>שמירה/שיתוף</button>
+  </nav>
+</section>
+
+<!-- ===== תפריט אפשרויות ===== -->
+<div id="menu" class="sheet" hidden>
+  <div class="sheet-body">
+    <h3>אפשרויות</h3>
+
+    <div class="row">
+      <span>יחידת מידה</span>
+      <div class="seg" id="unitSeg">
+        <button data-unit="mm">מ"מ</button>
+        <button data-unit="cm">ס"מ</button>
+        <button data-unit="m">מ'</button>
+        <button data-unit="none">ללא</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span>גודל קווים וכיתוב</span>
+      <div class="seg">
+        <button id="sizeDown">A−</button>
+        <span id="sizeVal" class="seg-val">100%</span>
+        <button id="sizeUp">A+</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span>יישור אוטומטי לאופקי/אנכי</span>
+      <label class="switch"><input type="checkbox" id="snapToggle" checked><i></i></label>
+    </div>
+
+    <div class="row col">
+      <span>כיול (חישוב מידות אוטומטי)</span>
+      <p class="small">
+        סמן מידה אחת שאתה יודע את אורכה האמיתי (למשל דלת או מרצפת) וסמן עליה "מידת ייחוס".
+        מידות שתשאיר ריקות יחושבו לפיה (≈). מדויק רק כשהמשטח מצולם ישר ובאותו מישור.
+      </p>
+      <button id="clearCalib" class="link-btn">בטל כיול</button>
+    </div>
+
+    <div class="row">
+      <button id="btnDeleteProject" class="danger-btn">🗑️ מחק את הצילום</button>
+    </div>
+
+    <button class="sheet-close" data-close>סגור</button>
+  </div>
+</div>
+
+<!-- ===== דיאלוג מידה ===== -->
+<div id="dimDialog" class="sheet" hidden>
+  <form class="sheet-body" id="dimForm">
+    <h3 id="dimTitle">מידה</h3>
+    <label class="field">
+      <span>ערך המידה</span>
+      <div class="input-unit">
+        <input id="dimValue" inputmode="decimal" autocomplete="off" placeholder="למשל 120">
+        <span id="dimUnit" class="unit-tag">ס"מ</span>
+      </div>
+      <small id="dimAuto" class="small"></small>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="dimRef">
+      <span>מידת ייחוס לכיול (מידה שאני בטוח בה)</span>
+    </label>
+    <div class="colors" data-for="dim"></div>
+    <div class="actions">
+      <button type="submit" class="primary">שמור</button>
+      <button type="button" id="dimDelete" class="danger">מחק</button>
+    </div>
+  </form>
+</div>
+
+<!-- ===== דיאלוג טקסט ===== -->
+<div id="textDialog" class="sheet" hidden>
+  <form class="sheet-body" id="textForm">
+    <h3>הערה / טקסט</h3>
+    <textarea id="textValue" rows="3" placeholder="למשל: קיר בטון, גובה מהרצפה"></textarea>
+    <div class="colors" data-for="text"></div>
+    <div class="actions">
+      <button type="submit" class="primary">שמור</button>
+      <button type="button" id="textDelete" class="danger">מחק</button>
+    </div>
+  </form>
+</div>
+
+<!-- ===== ייצוא ===== -->
+<div id="exportDialog" class="sheet" hidden>
+  <div class="sheet-body">
+    <h3>שמירה ושיתוף</h3>
+    <p class="small">התמונה עם המידות נשמרת אוטומטית באפליקציה. כאן אפשר להוציא אותה החוצה.</p>
+    <div class="actions vertical">
+      <button id="exShare" class="primary">📤 שתף (וואטסאפ, מייל…)</button>
+      <button id="exDownload">⬇️ הורד תמונה (JPG)</button>
+    </div>
+    <button class="sheet-close" data-close>סגור</button>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
