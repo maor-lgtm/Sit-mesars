@@ -4,6 +4,7 @@ import { LineSegments2 } from './lib-lines.js';
 import { LineSegmentsGeometry } from './lib-lines.js';
 import { LineMaterial } from './lib-lines.js';
 import { toCreasedNormals } from '../lib/addons/BufferGeometryUtils.js';
+import { RoomEnvironment } from '../lib/addons/RoomEnvironment.js';
 import { toWorld, v3 } from './model.js';
 
 export const COLORS = {
@@ -27,10 +28,13 @@ export class View {
     this.viewH = 200;
     this.dist = 5000;
     this.scene.add(this.camera);
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x6a6f78, 1.6);
+    // תאורת סביבה רכה (מראה מודרני) + אורות מצלמה
+    try { const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; } catch (e) { /* */ }
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.85;
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x5b6474, 0.3);
     this.scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(-0.6, 0.9, 1.2); this.camera.add(key);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
+    const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(-0.6, 0.9, 1.2); this.camera.add(key);
+    const fill = new THREE.DirectionalLight(0xdbe7ff, 0.3); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
     this.groups = {};
     for (const g of ['body', 'preview', 'planes', 'sketches', 'active', 'hl', 'origin']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
     this.lineMats = new Set();
@@ -54,6 +58,7 @@ export class View {
   lineMat(color, width = 1.6, opts = {}) {
     const m = new LineMaterial({ color, linewidth: width, worldUnits: false, dashed: !!opts.dashed, dashSize: opts.dash || 6, gapSize: opts.gap || 4, transparent: !!opts.transparent, opacity: opts.opacity ?? 1, depthTest: opts.depthTest ?? true });
     if (opts.dashed) m.defines.USE_DASH = '';
+    m.toneMapped = false;
     m.resolution.set(this.w || 1, this.h || 1);
     this.lineMats.add(m);
     return m;
@@ -313,7 +318,7 @@ export class View {
       if ((s1 < 0) !== (s2 < 0)) { const a = se[i], b = se[i + 1]; out.push(P[a * 3], P[a * 3 + 1], P[a * 3 + 2], P[b * 3], P[b * 3 + 1], P[b * 3 + 2]); }
     }
     if (this.silh) { this.groups.body.remove(this.silh); this.silh.geometry.dispose(); this.lineMats.delete(this.silh.material); this.silh.material.dispose(); this.silh = null; }
-    if (out.length) { this.silh = this.segs(out, 0x000000, 1.15, {}); this.groups.body.add(this.silh); }
+    if (out.length) { this.silh = this.segs(out, 0x1e293b, 1.15, {}); this.groups.body.add(this.silh); }
   }
   tick() {
     if (this.anim) this.anim(performance.now());
@@ -469,12 +474,13 @@ export class View {
     geo.computeBoundingBox(); geo.computeBoundingSphere();
     const disp = this.display;
     const hlr = disp === 'hlr' || disp === 'hlv';
-    const mat = new THREE.MeshPhongMaterial({
-      color: hlr ? 0xffffff : new THREE.Color(this.bodyColor), specular: 0x3a3a3a, shininess: 38,
-      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide,
-      clippingPlanes: opts.clip || [],
-    });
-    if (hlr) { mat.emissive = new THREE.Color(0xffffff); mat.emissiveIntensity = 1; mat.specular = new THREE.Color(0); }
+    const mat = hlr
+      ? new THREE.MeshBasicMaterial({ color: 0xffffff, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, toneMapped: false })
+      : new THREE.MeshStandardMaterial({
+        color: new THREE.Color(this.bodyColor), metalness: 0.3, roughness: 0.4, envMapIntensity: 0.5,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide,
+        clippingPlanes: opts.clip || [],
+      });
     const m = new THREE.Mesh(geo, mat);
     m.visible = disp !== 'wire' && disp !== 'hlv';
     if (disp === 'hlv') { m.visible = true; mat.colorWrite = false; }
@@ -483,7 +489,7 @@ export class View {
     this.groups.body.add(m);
     this.edgeSegs = info.edges;
     if (disp !== 'shaded') {
-      const e = this.segs(info.edges, 0x000000, 1.15, {});
+      const e = this.segs(info.edges, 0x1e293b, 1.15, {});
       this.groups.body.add(e);
       if (disp === 'hlv' || disp === 'wire') {
         const hid = this.segs(info.edges, disp === 'wire' ? 0x000000 : 0x9aa0a8, 1, { depthTest: false, dashed: disp === 'hlv', dash: 4, gap: 3 });

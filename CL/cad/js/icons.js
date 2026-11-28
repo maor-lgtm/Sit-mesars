@@ -1,14 +1,14 @@
 // אייקונים וקטוריים בסגנון תוכנות CAD
-const Y = '#f6c94e', YD = '#9b7714', YL = '#fde9a6', G = '#c9ced6', GD = '#5d6572', GL = '#eef1f5', B = '#1f5fd6', R = '#d62d2d', GR = '#2a9d3a', K = '#2b2f36';
+const Y = '#fcd34d', YD = '#b45309', YL = '#fef3c7', G = '#cbd5e1', GD = '#475569', GL = '#f1f5f9', B = '#2563eb', R = '#ef4444', GR = '#16a34a', K = '#1e293b';
 const box = (x, y, w, h, d, fill = Y, dark = YD, light = YL) => {
   // תיבה איזומטרית: x,y = פינה קדמית-תחתונה
   const a = [x, y], b = [x + w, y - w * 0.5], c = [x + w, y - w * 0.5 - h], dd = [x, y - h];
   const e = [x - d, y - d * 0.5], f = [x - d, y - d * 0.5 - h];
   const g = [x + w - d, y - w * 0.5 - d * 0.5 - h];
   const P = (...ps) => ps.map((p) => p.join(',')).join(' ');
-  return `<polygon points="${P(a, b, c, dd)}" fill="${fill}" stroke="${dark}" stroke-width="1" stroke-linejoin="round"/>` +
-    `<polygon points="${P(a, dd, f, e)}" fill="${dark}" fill-opacity=".45" stroke="${dark}" stroke-width="1" stroke-linejoin="round"/>` +
-    `<polygon points="${P(dd, c, g, f)}" fill="${light}" stroke="${dark}" stroke-width="1" stroke-linejoin="round"/>`;
+  return `<polygon points="${P(a, b, c, dd)}" fill="${fill}" stroke="${dark}" stroke-width="1.25" stroke-linejoin="round"/>` +
+    `<polygon points="${P(a, dd, f, e)}" fill="${dark}" fill-opacity=".45" stroke="${dark}" stroke-width="1.25" stroke-linejoin="round"/>` +
+    `<polygon points="${P(dd, c, g, f)}" fill="${light}" stroke="${dark}" stroke-width="1.25" stroke-linejoin="round"/>`;
 };
 const arrowUp = (x, y, l, col = GR) => `<path d="M${x} ${y}v-${l}" stroke="${col}" stroke-width="2.2"/><path d="M${x - 3.5} ${y - l + 3}l3.5-5 3.5 5z" fill="${col}"/>`;
 const svg = (inner) => `<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">${inner}</svg>`;
