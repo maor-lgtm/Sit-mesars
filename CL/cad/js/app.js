@@ -6,6 +6,7 @@ import { View } from './view.js';
 import { Sketcher } from './sketcher.js';
 import { t, tt, getLang, setLang } from './i18n.js';
 import { icon, ICONS } from './icons.js';
+import { toSWMacro, edgePoint } from './swmacro.js';
 import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE } from './export.js';
 
 import { $, h, evalNum } from './util.js';
@@ -421,7 +422,7 @@ class App {
     if (this.skm) this.exitSketch(true);
     if (this.pm) this.closePM();
     const sks = this.exportSketches();
-    const opt = { pdf: true, dxf: sks.length > 0, stl: false, sk: new Set(sks.map((f) => f.id)) };
+    const opt = { pdf: true, dxf: sks.length > 0, sw: true, stl: false, sk: new Set(sks.map((f) => f.id)) };
     const chk = (label, val, fn, sub) => h('label', { cls: 'pchk' + (sub ? ' sub' : ''), dir: 'auto' }, h('input', { type: 'checkbox', checked: val, onchange: (e) => fn(e.target.checked) }), h('span', {}, label));
     const notes = h('textarea', { cls: 'notes', rows: 4, dir: 'auto', placeholder: t('notesPh') });
     notes.value = this.doc.notes || '';
@@ -431,9 +432,11 @@ class App {
       chk(t('expDxf'), opt.dxf, (v) => (opt.dxf = v)),
       ...sks.map((f) => chk(f.name + ' — ' + this.refName(f.ref), true, (v) => (v ? opt.sk.add(f.id) : opt.sk.delete(f.id)), true)),
       sks.length ? null : h('p', { cls: 'exp-note' }, t('noSketches')),
+      chk(t('expSw'), opt.sw, (v) => (opt.sw = v)),
       chk(t('expStl'), opt.stl, (v) => (opt.stl = v)),
       h('label', { cls: 'exp-lbl' }, t('notes')), notes,
-      h('p', { cls: 'exp-note' }, t('exportNote')));
+      h('p', { cls: 'exp-note' }, t('exportNote')),
+      h('p', { cls: 'exp-note' }, t('swNote')));
     this.dialog(t('exportDesigner'), body, [{ label: '⇪ ' + t('exportGo'), fn: async () => {
       this.doc.notes = notes.value; this.saveCur();
       this.closeDialog();
@@ -446,6 +449,11 @@ class App {
         if (opt.dxf) for (const f of sks) if (opt.sk.has(f.id)) {
           const sk = new Sketch(JSON.parse(JSON.stringify(f.data)));
           files.push({ name: `${base} - ${f.name}.dxf`, blob: new Blob([sketchToDXF(sk)], { type: 'application/dxf' }) });
+        }
+        if (opt.sw && this.doc.features.length) {
+          const mac = toSWMacro(this.doc, this.res);
+          files.push({ name: base + ' - SolidWorks macro.swb', blob: new Blob([mac.text], { type: 'text/plain' }) });
+          if (mac.warnings.length) this.toast(mac.warnings.join('\n'), 5000);
         }
         if (opt.stl && this.res && !this.res.body.isEmpty()) files.push({ name: base + '.stl', blob: toSTL(this.res.body) });
         if (!files.length) return;
@@ -1371,11 +1379,11 @@ class App {
   dirConvert(it, circular) {
     if (it.kind === 'edge') {
       const e = it.edge;
-      if (e.kind === 'line') return { kind: 'dir', seg: it.seg, pos: it.pos, label: this.itemLabel(it), axis: null, v: { kind: 'line', o: e.a, d: v3.sub(e.b, e.a) } };
-      if (circular) return { kind: 'dir', seg: it.seg, pos: it.pos, label: this.itemLabel(it), v: { kind: 'line', o: e.c, d: e.ax } };
+      if (e.kind === 'line') return { kind: 'dir', seg: it.seg, pos: it.pos, label: this.itemLabel(it), axis: null, v: { kind: 'line', o: e.a, d: v3.sub(e.b, e.a), pt: edgePoint(e) } };
+      if (circular) return { kind: 'dir', seg: it.seg, pos: it.pos, label: this.itemLabel(it), v: { kind: 'line', o: e.c, d: e.ax, pt: edgePoint(e) } };
       return null;
     }
-    if (it.kind === 'face' && it.info.planar) return { kind: 'dir', face: it.face, label: this.itemLabel(it), v: { kind: 'line', o: it.point, d: it.info.normal } };
+    if (it.kind === 'face' && it.info.planar) return { kind: 'dir', face: it.face, label: this.itemLabel(it), v: { kind: 'line', o: it.point, d: it.info.normal, pt: it.point, face: true } };
     return null;
   }
   featsBox(f, label) {

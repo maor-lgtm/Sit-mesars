@@ -71,13 +71,15 @@ const S = {
   unsaved: ['לא נשמר', 'unsaved'], recent: ['אחרונים', 'Recent'], rebuildErrors: ['שגיאות בנייה', 'Rebuild errors'],
   axisX: ['ציר X', 'X Axis'], axisY: ['ציר Y', 'Y Axis'], axisZ: ['ציר Z', 'Z Axis'], orPick: ['או הקש על צלע במודל', 'or tap an edge on the model'],
   sketchFrom: ['או בחר מישור/פאה כדי להתחיל סקיצה', 'or select a plane/face to start a sketch'], appearances: ['מראות', 'Appearances'], color: ['צבע', 'Color'],
-  exportDesigner: ['ייצוא למתכנן (PDF / DXF)', 'Export for designer (PDF / DXF)'], exportGo: ['ייצוא ושיתוף', 'Export & share'], exporting: ['מכין קבצים…', 'Preparing files…'],
+  exportDesigner: ['ייצוא למתכנן (PDF / DXF)', 'Export for Designer (PDF / DXF / SolidWorks)'], exportGo: ['ייצוא ושיתוף', 'Export & share'], exporting: ['מכין קבצים…', 'Preparing files…'],
   exportIntro: ['בחר מה לשלוח למתכנן. הקבצים יישלחו יחד (וואטסאפ, מייל, AirDrop, קבצים).', 'Choose what to send. Files are shared together (WhatsApp, Mail, AirDrop, Files).'],
   expPdf: ['PDF — דף מבטים עם מידות כוללות + דף לכל סקיצה עם כל המידות', 'PDF — views with overall dimensions + a page per sketch with all dimensions'],
   expDxf: ['DXF — כל סקיצה כקובץ (נפתח ב-SolidWorks / AutoCAD כסקיצה מדויקת)', 'DXF — each sketch as a file (opens in SolidWorks / AutoCAD as an exact sketch)'],
   expStl: ['STL — הגוף התלת-ממדי (רשת משולשים)', 'STL — the 3D body (triangle mesh)'], noSketches: ['אין סקיצות לייצוא', 'No sketches to export'],
   notes: ['הערות', 'Notes'], notesPh: ['למשל: כתובת האתר, מה למדוד שוב, חומר, גימור…', 'e.g. site address, items to re-check, material, finish…'],
-  exportNote: ['ב-SolidWorks: קובץ ← פתח ← DXF ← "ייבוא לחלק חדש כסקיצה דו-ממדית", יחידות מילימטר.', 'In SolidWorks: File ← Open ← DXF ← "Import to a new part as 2D sketch", units mm.'],
+  exportNote: ['ב-SolidWorks: קובץ ← פתח ← DXF ← "ייבוא לחלק חדש כסקיצה דו-ממדית", יחידות מילימטר.', 'DXF: in SolidWorks → File → Open → the .dxf → "Import to a new part as 2D sketch", units millimeters.'],
+  expSw: ['מאקרו SolidWorks ‏(.swb) — בונה את החלק מחדש בסוליד עם עץ פיצ\'רים, סקיצות, יחסים ומידות', 'SolidWorks macro (.swb) — rebuilds the part natively with feature tree, sketches, relations and dimensions'],
+  swNote: ['מאקרו: ב-SolidWorks ← Tools ← Macro ← Run ← בוחרים את קובץ ה-swb. נוצר חלק חדש ונבנה אוטומטית.', 'Macro: in SolidWorks → Tools → Macro → Run… → pick the .swb file. A new part is created and rebuilt automatically.'],
   unitsLbl: ['יחידות', 'Units'], dateLbl: ['תאריך', 'Date'], view: ['מבט', 'View'], state: ['מצב', 'Status'],
 };
 
