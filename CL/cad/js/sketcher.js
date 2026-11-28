@@ -871,7 +871,23 @@ export class Sketcher {
   }
 
   // ---------- ציור הסקיצה ----------
+  selInfo() {
+    const sk = this.sk; const he = getLang() === 'he';
+    const es = this.selEnts().filter((e) => e.t !== 'point'), ps = this.selPts();
+    const lenOf = (e) => { if (e.t === 'line') { const a = sk.pt(e.a), b = sk.pt(e.b); return Math.hypot(b.x - a.x, b.y - a.y); } if (e.t === 'circle') return 2 * Math.PI * e.r; const g = sk.arcAngles(e); return g.r * g.sw; };
+    if (es.length === 1 && !ps.length) {
+      const e = es[0];
+      if (e.t === 'line') { const a = sk.pt(e.a), b = sk.pt(e.b); return `${he ? 'אורך' : 'Length'}: ${fmt(lenOf(e), 2)} mm · ${fmt(Math.atan2(b.y - a.y, b.x - a.x) / DEG, 1)}°`; }
+      if (e.t === 'circle') return `Ø ${fmt(2 * e.r, 2)} mm · R ${fmt(e.r, 2)} mm`;
+      if (e.t === 'arc') return `R ${fmt(sk.radius(e), 2)} mm · ${he ? 'אורך קשת' : 'Arc length'} ${fmt(lenOf(e), 2)} mm`;
+    }
+    if (es.length > 1 && !ps.length) return `${es.length} ${he ? 'ישויות · אורך כולל' : 'entities · Total length'}: ${fmt(es.reduce((a, e) => a + lenOf(e), 0), 2)} mm`;
+    if (ps.length === 2 && !es.length) { const a = sk.pt(ps[0]), b = sk.pt(ps[1]); return `${he ? 'מרחק' : 'Distance'}: ${fmt(Math.hypot(b.x - a.x, b.y - a.y), 2)} mm (ΔX ${fmt(Math.abs(b.x - a.x), 2)} · ΔY ${fmt(Math.abs(b.y - a.y), 2)})`; }
+    if (ps.length === 1 && !es.length) { const a = sk.pt(ps[0]); return `X ${fmt(a.x, 2)} · Y ${fmt(a.y, 2)} mm`; }
+    return '';
+  }
   draw() {
+    this.app.setSelInfo(this.selInfo());
     const v = this.view; const sk = this.sk; const st = sk.status;
     v.clear('active');
     v.setOrigin(this.app.show.origins, this.frame);

@@ -99,7 +99,7 @@ class App {
       h('button', { title: t('mass'), onclick: () => this.cmdMass(), html: ICONS.mass }),
       h('button', { title: t('help'), onclick: () => this.helpDialog(), html: ICONS.help }));
     root.append(h('div', { id: 'work' }, left, h('div', { id: 'splitter' }), gfx, task));
-    root.append(h('footer', { id: 'statusbar' }, h('span', { id: 'sbL' }), h('span', { id: 'sbMsg', dir: 'auto' }), h('span', { cls: 'grow' }), h('span', { id: 'sbXY' }), h('span', { id: 'sbState' }), h('span', { id: 'sbEdit' }), h('span', { id: 'sbUnits' })));
+    root.append(h('footer', { id: 'statusbar' }, h('span', { id: 'sbL' }), h('span', { id: 'sbMsg', dir: 'auto' }), h('span', { cls: 'grow' }), h('span', { id: 'sbSel' }), h('span', { id: 'sbXY' }), h('span', { id: 'sbState' }), h('span', { id: 'sbEdit' }), h('span', { id: 'sbUnits' })));
     this.initSplitter();
     this.renderCmd();
     this.renderHeadsUp();
@@ -678,6 +678,7 @@ class App {
     if (this.hover && this.hover.kind === 'face') hl.push({ kind: 'face', face: this.hover.face, hover: true });
     if (this.hover && this.hover.kind === 'edge') hl.push({ kind: 'segs', pos: this.hover.pos, hover: true });
     if (this.measure) for (const m of this.measure.items) if (m.pos) hl.push({ kind: 'segs', pos: m.pos });
+    if (!this.skm) this.setSelInfo(this.partSelInfo());
     v.highlight(hl);
     this.drawMeasure();
     v.render();
@@ -689,6 +690,21 @@ class App {
     const st = $('#sbState');
     if (this.skm) { const s = this.skm.sk.status.state; st.textContent = t(s); st.className = 'st-' + s; }
     else { st.textContent = ''; st.className = ''; }
+  }
+  // מידת הבחירה בפינה הימנית-תחתונה (אורך קו, קוטר, שטח…)
+  setSelInfo(txt) { const el = $('#sbSel'); if (el) { el.textContent = txt || ''; el.classList.toggle('on', !!txt); } }
+  partSelInfo() {
+    const he = getLang() === 'he';
+    const edges = this.sel.filter((s) => s.kind === 'edge'), faces = this.sel.filter((s) => s.kind === 'face');
+    const len = (e) => (e.kind === 'line' ? v3.len(v3.sub(e.b, e.a)) : e.r * (e.sweep || 2 * Math.PI));
+    if (edges.length === 1 && !faces.length) {
+      const e = edges[0].edge;
+      if (e.kind === 'line') return (he ? 'אורך: ' : 'Length: ') + fmt(len(e), 2) + ' mm';
+      return `Ø ${fmt(e.r * 2, 2)} mm · R ${fmt(e.r, 2)} mm` + (e.sweep < 2 * Math.PI - 1e-6 ? ` · ${he ? 'אורך קשת' : 'Arc'} ${fmt(len(e), 2)} mm` : '');
+    }
+    if (edges.length > 1 && !faces.length) return `${edges.length} ${he ? 'צלעות · אורך כולל' : 'edges · Total length'}: ${fmt(edges.reduce((a, s) => a + len(s.edge), 0), 2)} mm`;
+    if (faces.length === 1 && !edges.length) return (he ? 'שטח: ' : 'Area: ') + fmt(faces[0].info.area, 2) + ' mm²';
+    return '';
   }
   setMsg(s) { $('#sbMsg').textContent = s || ''; const hEl = $('#hint'); if (hEl) { hEl.textContent = s || ''; hEl.classList.toggle('on', !!s); } }
   toast(msg, ms = 2200) {
