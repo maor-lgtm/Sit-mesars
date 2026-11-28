@@ -6,6 +6,7 @@ import { View } from './view.js';
 import { Sketcher } from './sketcher.js';
 import { t, tt, getLang, setLang } from './i18n.js';
 import { icon, ICONS } from './icons.js';
+import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE } from './export.js';
 
 import { $, h, evalNum } from './util.js';
 const fmt = (x, d = 2) => { const v = Math.abs(x) < 1e-9 ? 0 : x; return (+v.toFixed(d)).toString(); };
@@ -71,6 +72,7 @@ class App {
     const task = h('aside', { id: 'taskpane' },
       h('button', { title: t('appearances'), onclick: (e) => this.appearanceMenu(e.currentTarget), html: ICONS.appearance }),
       h('button', { title: t('docs'), onclick: () => this.openDialog(), html: ICONS.files }),
+      h('button', { title: t('exportDesigner'), onclick: () => this.exportDialog(), html: ICONS.export }),
       h('button', { title: t('mass'), onclick: () => this.cmdMass(), html: ICONS.mass }),
       h('button', { title: t('help'), onclick: () => this.helpDialog(), html: ICONS.help }));
     root.append(h('div', { id: 'work' }, left, h('div', { id: 'splitter' }), gfx, task));
@@ -223,6 +225,7 @@ class App {
       { label: t('save') + '  Ctrl+S', icon: 'save', fn: () => this.cmdSave() },
       { label: t('saveAs'), fn: () => this.cmdSave(true) },
       { sep: 1 },
+      { label: t('exportDesigner'), icon: 'export', fn: () => this.exportDialog() },
       { label: t('exportStl'), fn: () => this.exportSTL() },
       { label: t('exportFile'), fn: () => this.exportFile() },
       { label: t('importFile'), fn: () => this.importFile() },
@@ -387,6 +390,139 @@ class App {
       try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
     }
     const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  async saveFiles(files) {
+    if (files.length === 1) return this.saveBlob(files[0].blob, files[0].name);
+    const fs = files.map((f) => new File([f.blob], f.name, { type: f.blob.type || 'application/octet-stream' }));
+    if (navigator.canShare && navigator.canShare({ files: fs })) {
+      try { await navigator.share({ files: fs, title: this.doc.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    for (const f of files) { await this.saveBlob(f.blob, f.name); await new Promise((r) => setTimeout(r, 300)); }
+  }
+  exportSketches() {
+    const upto = this.doc.rollback ?? this.doc.features.length;
+    return this.doc.features.slice(0, upto).filter((f) => f.type === 'sketch' && !f.suppressed && f.data.entities.length);
+  }
+  refName(ref) {
+    if (!ref) return '';
+    if (ref.kind === 'std') return t(ref.which);
+    if (ref.kind === 'feat') return featureById(this.doc, ref.id)?.name || '';
+    return getLang() === 'he' ? 'פאה' : 'Face';
+  }
+  exportDialog() {
+    if (this.skm) this.exitSketch(true);
+    if (this.pm) this.closePM();
+    const sks = this.exportSketches();
+    const opt = { pdf: true, dxf: sks.length > 0, stl: false, sk: new Set(sks.map((f) => f.id)) };
+    const chk = (label, val, fn, sub) => h('label', { cls: 'pchk' + (sub ? ' sub' : ''), dir: 'auto' }, h('input', { type: 'checkbox', checked: val, onchange: (e) => fn(e.target.checked) }), h('span', {}, label));
+    const notes = h('textarea', { cls: 'notes', rows: 4, dir: 'auto', placeholder: t('notesPh') });
+    notes.value = this.doc.notes || '';
+    const body = h('div', { cls: 'expdlg', dir: getLang() === 'he' ? 'rtl' : 'ltr' },
+      h('p', { cls: 'exp-intro' }, t('exportIntro')),
+      chk(t('expPdf'), opt.pdf, (v) => (opt.pdf = v)),
+      chk(t('expDxf'), opt.dxf, (v) => (opt.dxf = v)),
+      ...sks.map((f) => chk(f.name + ' — ' + this.refName(f.ref), true, (v) => (v ? opt.sk.add(f.id) : opt.sk.delete(f.id)), true)),
+      sks.length ? null : h('p', { cls: 'exp-note' }, t('noSketches')),
+      chk(t('expStl'), opt.stl, (v) => (opt.stl = v)),
+      h('label', { cls: 'exp-lbl' }, t('notes')), notes,
+      h('p', { cls: 'exp-note' }, t('exportNote')));
+    this.dialog(t('exportDesigner'), body, [{ label: '⇪ ' + t('exportGo'), fn: async () => {
+      this.doc.notes = notes.value; this.saveCur();
+      this.closeDialog();
+      this.toast(t('exporting'), 1500);
+      await new Promise((r) => setTimeout(r, 50));
+      try {
+        const files = [];
+        const base = this.doc.name.replace(/[\\/:*?"<>|]/g, '_');
+        if (opt.pdf) files.push({ name: base + '.pdf', blob: await this.buildPDF(notes.value) });
+        if (opt.dxf) for (const f of sks) if (opt.sk.has(f.id)) {
+          const sk = new Sketch(JSON.parse(JSON.stringify(f.data)));
+          files.push({ name: `${base} - ${f.name}.dxf`, blob: new Blob([sketchToDXF(sk)], { type: 'application/dxf' }) });
+        }
+        if (opt.stl && this.res && !this.res.body.isEmpty()) files.push({ name: base + '.stl', blob: toSTL(this.res.body) });
+        if (!files.length) return;
+        await this.saveFiles(files);
+      } catch (err) { console.error(err); this.toast('Error: ' + err.message, 4000); }
+    } }]);
+  }
+  async buildPDF(notes) {
+    const he = getLang() === 'he';
+    const pages = [];
+    const date = new Date().toLocaleDateString(he ? 'he-IL' : 'en-GB');
+    const body = this.res && !this.res.body.isEmpty() ? this.res.body : null;
+    const mat = MATERIALS.find((m) => m.key === (this.doc.material || 'none')) || MATERIALS[0];
+    // ----- דף מודל: מבטים סטנדרטיים + איזומטרי -----
+    if (body && this.view.bodyMesh) {
+      const box = new THREE.Box3().setFromObject(this.view.bodyMesh);
+      const size = box.getSize(new THREE.Vector3());
+      const mp = massProps(body, mat.density);
+      const { c, ctx } = newPage();
+      const tb = titleBlock(ctx, this.doc.name, [
+        [t('material'), mat.key === 'none' ? t('notSpecified') : t('m_' + mat.key)],
+        [t('massLbl'), mp.mass >= 1 ? fmt(mp.mass, 3) + ' kg' : fmt(mp.mass * 1000, 1) + ' g'],
+        [t('bbox'), `${fmt(size.x, 1)} × ${fmt(size.y, 1)} × ${fmt(size.z, 1)}`],
+        [t('unitsLbl'), 'mm'], [t('dateLbl'), date],
+      ], he);
+      const area = { x: PAGE.m + 14, y: PAGE.m + 14, w: PAGE.w - 2 * PAGE.m - 28, h: tb.y - PAGE.m - 28 };
+      const cw = area.w / 2, ch = area.h / 2;
+      const V = (d, u) => this.view.quatFor(d, u);
+      const views = [
+        { k: 'v_front', q: V([0, 0, 1], [0, 1, 0]), cell: [0, 0], dims: [['x', 'h'], ['y', 'v']] },
+        { k: 'v_right', q: V([1, 0, 0], [0, 1, 0]), cell: [1, 0], dims: [['z', 'h'], ['y', 'v']] },
+        { k: 'v_top', q: V([0, 1, 0], [0, 0, -1]), cell: [0, 1], dims: [['x', 'h'], ['z', 'v']] },
+        { k: 'v_iso', q: V([1, 1, 1], [0, 1, 0]), cell: [1, 1], iso: true },
+      ];
+      const disp = this.view.display;
+      for (const vw of views) {
+        this.view.display = vw.iso ? 'shadedEdges' : 'hlr';
+        this.showBody();
+        const iw = Math.round(cw - 30), ih = Math.round(ch - 50);
+        const cap = this.view.capture(vw.q, iw, ih, box, vw.iso ? 1.25 : 1.7);
+        const ox = area.x + vw.cell[0] * cw + 15, oy = area.y + vw.cell[1] * ch + 8;
+        ctx.drawImage(cap.canvas, ox, oy);
+        ctx.font = 'bold 24px Arial, sans-serif'; ctx.fillStyle = '#222'; ctx.textAlign = 'center'; ctx.direction = he ? 'rtl' : 'ltr';
+        ctx.fillText(t('view') + ' ' + t(vw.k), ox + iw / 2, oy + ih + 30);
+        if (vw.dims) {
+          const xs = cap.corners.map((p) => p[0]), ys = cap.corners.map((p) => p[1]);
+          const x0 = Math.min(...xs) + ox, x1 = Math.max(...xs) + ox, y0 = Math.min(...ys) + oy, y1 = Math.max(...ys) + oy;
+          for (const [ax, dir] of vw.dims) {
+            const val = fmt(size[ax], 2);
+            if (dir === 'h') overallDim(ctx, [x0, y1], [x1, y1], [0, 46], val);
+            else overallDim(ctx, [x1, y0], [x1, y1], [46, 0], val);
+          }
+        }
+      }
+      this.view.display = disp; this.showBody(); this.refreshScene();
+      // הערות
+      if (notes && notes.trim()) {
+        const nx = PAGE.m + 14, nw = tb.x - nx - 20, ny = tb.y;
+        ctx.save(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.strokeRect(nx, ny, nw, tb.h);
+        ctx.font = 'bold 22px Arial, sans-serif'; ctx.fillStyle = '#000'; ctx.direction = he ? 'rtl' : 'ltr'; ctx.textAlign = he ? 'right' : 'left';
+        const tx = he ? nx + nw - 12 : nx + 12;
+        ctx.fillText(t('notes') + ':', tx, ny + 30);
+        ctx.font = '21px Arial, sans-serif';
+        let yy = ny + 62;
+        for (const para of notes.split('\n')) {
+          let line = '';
+          for (const w of para.split(' ')) { const test = line ? line + ' ' + w : w; if (ctx.measureText(test).width > nw - 24 && line) { ctx.fillText(line, tx, yy); yy += 28; line = w; } else line = test; }
+          ctx.fillText(line, tx, yy); yy += 28;
+          if (yy > ny + tb.h - 8) break;
+        }
+        ctx.restore();
+      }
+      pages.push(c);
+    }
+    // ----- דף לכל סקיצה -----
+    for (const f of this.exportSketches()) {
+      const sk = new Sketch(JSON.parse(JSON.stringify(f.data)));
+      const { c, ctx } = newPage();
+      const tb = titleBlock(ctx, f.name, [[t('sketchPlane'), this.refName(f.ref)], [t('state'), f.status ? t(f.status) : '-'], [t('part'), this.doc.name], [t('unitsLbl'), 'mm'], [t('dateLbl'), date]], he);
+      const area = { x: PAGE.m + 30, y: PAGE.m + 30, w: PAGE.w - 2 * PAGE.m - 60, h: tb.y - PAGE.m - 50 };
+      drawSketch(ctx, sk, area, { k: 1 });
+      pages.push(c);
+    }
+    if (!pages.length) { const { c, ctx } = newPage(); titleBlock(ctx, this.doc.name, [[t('dateLbl'), date]], he); pages.push(c); }
+    return canvasesToPDF(pages);
   }
   exportSTL() {
     if (!this.res || this.res.body.isEmpty()) { this.toast(t('noBody')); return; }

@@ -80,6 +80,7 @@ export const ICONS = {
   menu: svg(`<path d="M5 9h22M5 16h22M5 23h22" stroke="${K}" stroke-width="2.6"/>`),
   lang: svg(`<circle cx="16" cy="16" r="12" fill="#fff" stroke="${K}" stroke-width="1.6"/><path d="M4 16h24M16 4c-6 7-6 17 0 24M16 4c6 7 6 17 0 24" fill="none" stroke="${K}" stroke-width="1.3"/>`),
   files: svg(`<path d="M5 6h9l2 3h11v17H5z" fill="#f6d36b" stroke="${YD}"/>`),
+  export: svg(`<path d="M7 3h12l6 6v20H7z" fill="#fff" stroke="${GD}"/><path d="M19 3v6h6" fill="none" stroke="${GD}"/><text x="9.5" y="22" font-size="7.5" font-family="Arial" font-weight="bold" fill="${R}">DXF</text><path d="M24 14v12M19 21l5 6 5-6" fill="none" stroke="${GR}" stroke-width="2.4"/>`),
   front: svg(`<rect x="7" y="7" width="18" height="18" fill="#7ea6e0" stroke="#43618e" stroke-width="1.5"/>`),
 };
 

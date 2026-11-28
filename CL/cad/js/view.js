@@ -335,6 +335,33 @@ export class View {
     ctx.drawImage(src, (w - src.width * s) / 2, (h - src.height * s) / 2, src.width * s, src.height * s);
     return c.toDataURL('image/jpeg', 0.7);
   }
+  // צילום מבט לייצוא (רקע לבן, בלי מישורים/סקיצות)
+  capture(q, w, h, box, margin = 1.5, lineK = 1.6) {
+    const save = { w: this.w, h: this.h, q: this.camera.quaternion.clone(), t: this.target.clone(), vh: this.viewH, dist: this.dist, pr: this.renderer.getPixelRatio(), vis: {} };
+    for (const g of ['preview', 'planes', 'sketches', 'active', 'hl', 'origin']) { save.vis[g] = this.groups[g].visible; this.groups[g].visible = false; }
+    this.renderer.setPixelRatio(1);
+    this.w = w; this.h = h; this.renderer.setSize(w, h, false);
+    for (const m of this.lineMats) { m.resolution.set(w, h); m._lw = m.linewidth; m.linewidth = m.linewidth * lineK; }
+    this.camera.quaternion.copy(q);
+    this.fit(box, false); this.viewH *= margin; this.updateCamera();
+    this._silKey = null; this.updateSilhouette();
+    for (const m of this.lineMats) if (m._lw === undefined) { m.resolution.set(w, h); m._lw = m.linewidth; m.linewidth *= lineK; }
+    this.renderer.setClearColor(0xffffff, 1);
+    this.renderer.render(this.scene, this.camera);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(this.renderer.domElement, 0, 0, w, h);
+    const corners = [];
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(this.project([x, y, z]));
+    // שחזור
+    this.renderer.setClearColor(0xffffff, 0);
+    for (const m of this.lineMats) { if (m._lw !== undefined) { m.linewidth = m._lw; delete m._lw; } }
+    for (const g in save.vis) this.groups[g].visible = save.vis[g];
+    this.renderer.setPixelRatio(save.pr);
+    this.camera.quaternion.copy(save.q); this.target.copy(save.t); this.viewH = save.vh; this.dist = save.dist;
+    this.resize();
+    this._silKey = null; this.needs = true;
+    return { canvas: c, corners };
+  }
   screenshot() {
     this.renderer.render(this.scene, this.camera);
     const src = this.canvas;
