@@ -51,7 +51,7 @@ const S = {
   showPlanes: ['מישורים', 'Planes'], showOrigins: ['ראשיות', 'Origins'], showSketches: ['סקיצות', 'Sketches'], showRelations: ['יחסי סקיצה', 'Sketch Relations'], showDims: ['מידות סקיצה', 'Sketch Dimensions'],
   modify: ['שינוי', 'Modify'], driven: ['מידה מונעת (ייחוס)', 'Driven dimension'], overMsg: ['הוספת המידה תגרום להגדרת יתר — היא נוספה כמידה מונעת', 'This dimension would over-define the sketch — added as a driven dimension'],
   relOver: ['היחס סותר או מיותר ולא נוסף', 'Relation is redundant or conflicting and was not added'],
-  placeDim: ['הקש למיקום המידה, או בחר ישות שנייה', 'Tap to place the dimension, or select a second entity'],
+  placeDim: ['הקש על קו או מעגל כדי לתת לו מידה. להקשה מיד על ישות נוספת — מרחק/זווית ביניהן', 'Tap a line or circle to dimension it. Tap a second entity right after for distance/angle'],
   fileName: ['שם הקובץ', 'File name'], noBody: ['אין עדיין גוף מוצק', 'No solid body yet'], savedMsg: ['נשמר', 'Saved'],
   volume: ['נפח', 'Volume'], area: ['שטח פנים', 'Surface area'], massLbl: ['מסה', 'Mass'], com: ['מרכז מסה', 'Center of mass'], bbox: ['תיבה חוסמת', 'Bounding box'], density: ['צפיפות', 'Density'],
   m_none: ['לא הוגדר (1000 ק״ג/מ״ק)', 'Not specified (1000 kg/m³)'], m_steel: ['פלדה', 'Steel'], m_stainless: ['נירוסטה', 'Stainless steel'], m_aluminum: ['אלומיניום', 'Aluminum'],

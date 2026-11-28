@@ -546,12 +546,26 @@ export class Sketcher {
     const pid = this.sk.pickPoint(p[0], p[1], this.tol);
     const eid = pid ? null : this.sk.pickEntity(p[0], p[1], this.tol);
     const it = pid ? { k: 'p', id: pid } : eid ? { k: 'e', id: eid } : null;
+    // כמו בסולידוורקס: הקשה על קו/מעגל יוצרת מיד מידה. הקשה מיד אחריה על ישות נוספת
+    // (בלי לשנות ערך) הופכת אותה למידה בין שתי הישויות (מרחק/זווית)
+    const auto = this.autoDim; this.autoDim = null;
+    if (auto && !auto.edited && it && !(it.k === auto.item.k && it.id === auto.item.id)) {
+      this.sk.data.cons = this.sk.cons.filter((c) => c.id !== auto.cid);
+      this.undoStack.pop();
+      this.createDim([auto.item, it], null);
+      return;
+    }
     if (!it) {
       if (ts.items.length && this.dimCandidate(ts.items, p)) this.createDim(ts.items, p);
       return;
     }
     if (ts.items.some((x) => x.k === it.k && x.id === it.id)) return;
     ts.items.push(it);
+    if (ts.items.length === 1 && it.k === 'e' && this.dimCandidate(ts.items, null)) {
+      const cid = this.createDim(ts.items, null);
+      if (cid) this.autoDim = { cid, item: it, edited: false };
+      return;
+    }
     if (ts.items.length === 2) this.createDim(ts.items, null);
     this.draw();
   }
@@ -646,15 +660,21 @@ export class Sketcher {
     const id = this.sk.addCons(c);
     this.commit();
     if (!c.driven) this.openModify(id);
+    return id;
   }
   dimAnchor(c) { return dimAnchor(this.sk, c); }
   defaultOff(c) {
     const w = this.view.wpp * 26; const sk = this.sk;
     if (c.t === 'dist') {
       const a = sk.pt(c.a), b = sk.pt(c.b);
-      if (c.mode === 'h') return [0, (a.y + b.y) / 2 >= 0 ? w + Math.abs(a.y - b.y) / 2 : -w - Math.abs(a.y - b.y) / 2];
-      if (c.mode === 'v') return [w + Math.abs(a.x - b.x) / 2, 0];
-      const d = norm2([b.x - a.x, b.y - a.y]); return [-d[1] * w, d[0] * w];
+      const bb0 = sk.bbox(); const ccx = bb0 ? (bb0.x0 + bb0.x1) / 2 : 0, ccy = bb0 ? (bb0.y0 + bb0.y1) / 2 : 0;
+      if (c.mode === 'h') { const my = (a.y + b.y) / 2; return [0, my >= ccy ? w + Math.abs(a.y - b.y) / 2 : -w - Math.abs(a.y - b.y) / 2]; }
+      if (c.mode === 'v') { const mx = (a.x + b.x) / 2; return [mx >= ccx ? w + Math.abs(a.x - b.x) / 2 : -w - Math.abs(a.x - b.x) / 2, 0]; }
+      const d = norm2([b.x - a.x, b.y - a.y]); let n = [-d[1], d[0]];
+      // מניחים את המידה מחוץ לצורה (הרחק ממרכז הסקיצה), כמו בסולידוורקס
+      const bb = sk.bbox();
+      if (bb) { const cxy = [(bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2]; const mx = (a.x + b.x) / 2 - cxy[0], my = (a.y + b.y) / 2 - cxy[1]; if (mx * n[0] + my * n[1] < 0) n = [-n[0], -n[1]]; }
+      return [n[0] * w, n[1] * w];
     }
     if (c.t === 'diam' || c.t === 'rad') { const r = sk.radius(sk.ent(c.e)); return [(r + w) * 0.7071, (r + w) * 0.7071]; }
     if (c.t === 'angle') { const l = sk.ent(c.l1); const a = sk.pt(l.a), b = sk.pt(l.b); const L = Math.hypot(b.x - a.x, b.y - a.y); const u1 = norm2(dirOf(sk, c.l1, c.s1)), u2 = norm2(dirOf(sk, c.l2, c.s2)); const bis = norm2([u1[0] + u2[0], u1[1] + u2[1]]); return [bis[0] * L * 0.5, bis[1] * L * 0.5]; }
@@ -675,6 +695,7 @@ export class Sketcher {
     const apply = (v, close) => {
       if (!Number.isFinite(v) || (c.t !== 'angle' && v <= 0 && c.t !== 'pldist' && c.t !== 'lldist')) return false;
       const back = JSON.stringify(this.sk.data);
+      if (Math.abs(v - old) > 1e-9 && this.autoDim && this.autoDim.cid === cid) this.autoDim.edited = true;
       c.value = v;
       const ok = this.sk.solve();
       if (!ok) { this.feat.data = JSON.parse(back); this.sk = new Sketch(this.feat.data); const cc = this.sk.cons.find((x) => x.id === cid); if (cc) cc.value = old; this.sk.solve(); this.app.toast(t('over')); }
