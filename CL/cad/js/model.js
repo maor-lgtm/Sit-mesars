@@ -88,9 +88,10 @@ export function extrudeTool(f, sk, frame, body) {
   const d1 = seg(f.end, f.depth);
   // חיתוך: כברירת מחדל לתוך החומר (נגד נורמל המישור), כמו בסולידוורקס
   const rev = f.op === 'cut' ? !f.rev : !!f.rev;
-  if (f.end === 'mid') { z0 = -d1 / 2; z1 = d1 / 2; }
+  if (f.end === 'throughBoth') { const b = bigSize(body, frame); z0 = -b; z1 = b; }
+  else if (f.end === 'mid') { z0 = -d1 / 2; z1 = d1 / 2; }
   else if (rev) { z0 = -d1; z1 = 0; } else { z0 = 0; z1 = d1; }
-  if (f.end !== 'mid' && f.dir2) {
+  if (f.end !== 'mid' && f.end !== 'throughBoth' && f.dir2) {
     const d2 = seg(f.end2, f.depth2);
     if (rev) z1 = d2; else z0 = -d2;
   }

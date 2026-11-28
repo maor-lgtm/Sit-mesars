@@ -1316,7 +1316,8 @@ class App {
       const ref = this.selPlaneRef();
       if (ref) { this.startSketch(ref, { cmd: 'extrude', op }); return; }
     }
-    const f = { id: this.newId(), type: 'extrude', op, name: this.newName(op === 'cut' ? 'cut' : 'extrude'), sketch: skId, end: op === 'cut' ? 'through' : 'blind', depth: 10, rev: false, dir2: false, end2: 'blind', depth2: 10 };
+    const onFace = skId && featureById(this.doc, skId)?.ref?.kind === 'frame';
+    const f = { id: this.newId(), type: 'extrude', op, name: this.newName(op === 'cut' ? 'cut' : 'extrude'), sketch: skId, end: op === 'cut' ? (onFace ? 'through' : 'throughBoth') : 'blind', depth: 10, rev: false, dir2: false, end2: 'blind', depth2: 10 };
     this.extrudePM(f, true);
   }
   maybeTilt(sketchId) {
@@ -1330,7 +1331,7 @@ class App {
     if (f.sketch) this.maybeTilt(f.sketch);
     const insertIdx = isNew ? (this.doc.rollback ?? this.doc.features.length) : this.doc.features.findIndex((x) => x.id === f.id);
     const skBox = { key: 'sk', label: t('profile'), icon: 'sketch', accepts: ['sketch'], items: f.sketch ? [{ kind: 'feat', id: f.sketch }] : [], hint: t('pickSketch'), convert: (it) => this.sketchItemOK(it), onChange: (items) => { f.sketch = items[0]?.id || null; this.pm.showSketch = f.sketch; } };
-    const ends = [['blind', t('blind')], ['through', t('through')], ['mid', t('mid')]];
+    const ends = [['blind', t('blind')], ['through', t('through')], ['throughBoth', t('throughBoth')], ['mid', t('mid')]];
     this.openPM({
       title: t(f.op === 'cut' ? 'cut' : 'extrude'), icon: f.op === 'cut' ? 'cut' : 'extrude', feat: f, boxes: [skBox], showSketch: f.sketch,
       msg: f.sketch ? null : t('pickSketch') + ' ' + t('sketchFrom'),
@@ -1345,8 +1346,8 @@ class App {
         this.group(t('from'), h('div', { cls: 'prow' }, h('select', { disabled: true }, h('option', {}, t('sketchPlane'))))),
         this.group(t('dir1'),
           this.sel_(null, ends, f.end, (v) => { f.end = v; this.renderPM(); }, { icon: 'reverse', fn: () => { f.rev = !f.rev; this.schedulePreview(); } }),
-          f.end !== 'through' ? this.num('D1', f.depth, (v) => (f.depth = v), { min: 0.001, icon: 'smartDim' }) : null),
-        f.end !== 'mid' ? this.group(t('dir2'), this.check(t('dir2'), !!f.dir2, (v) => { f.dir2 = v; this.renderPM(); }),
+          f.end !== 'through' && f.end !== 'throughBoth' ? this.num('D1', f.depth, (v) => (f.depth = v), { min: 0.001, icon: 'smartDim' }) : null),
+        f.end !== 'mid' && f.end !== 'throughBoth' ? this.group(t('dir2'), this.check(t('dir2'), !!f.dir2, (v) => { f.dir2 = v; this.renderPM(); }),
           f.dir2 ? this.sel_(null, ends.slice(0, 2), f.end2, (v) => { f.end2 = v; this.renderPM(); }) : null,
           f.dir2 && f.end2 !== 'through' ? this.num('D2', f.depth2, (v) => (f.depth2 = v), { min: 0.001, icon: 'smartDim' }) : null) : null,
         this.group(t('profile'), this.selBox(skBox)),

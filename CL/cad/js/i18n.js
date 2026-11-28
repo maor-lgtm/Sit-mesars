@@ -24,7 +24,7 @@ const S = {
   n_mirror: ['מראה', 'Mirror'], n_plane: ['מישור', 'Plane'], n_sketch: ['סקיצה', 'Sketch'], part: ['חלק', 'Part'],
   ok: ['אישור', 'OK'], cancel: ['ביטול', 'Cancel'], close: ['סגור', 'Close'],
   from: ['מתחיל מ-', 'From'], sketchPlane: ['מישור הסקיצה', 'Sketch Plane'], dir1: ['כיוון 1', 'Direction 1'], dir2: ['כיוון 2', 'Direction 2'],
-  blind: ['עיוור', 'Blind'], through: ['דרך הכל', 'Through All'], mid: ['אמצע מישור', 'Mid Plane'], depth: ['עומק', 'Depth'], reverse: ['היפוך כיוון', 'Reverse Direction'],
+  blind: ['עיוור', 'Blind'], through: ['דרך הכל', 'Through All'], throughBoth: ['דרך הכל - שני הכיוונים', 'Through All - Both'], mid: ['אמצע מישור', 'Mid Plane'], depth: ['עומק', 'Depth'], reverse: ['היפוך כיוון', 'Reverse Direction'],
   profile: ['סקיצה (פרופיל)', 'Sketch (profile)'], axis: ['ציר סיבוב', 'Axis of Revolution'], angle: ['זווית', 'Angle'], oneDir: ['כיוון אחד', 'One-Direction'],
   radius: ['רדיוס', 'Radius'], distance: ['מרחק', 'Distance'], edges: ['צלעות', 'Edges'], itemsToFillet: ['פריטים לעיגול', 'Items To Fillet'], itemsToChamfer: ['פריטים לשיפוע', 'Items To Chamfer'],
   spacing: ['מרווח', 'Spacing'], instances: ['מופעים', 'Instances'], featsToPattern: ['פיצ\'רים למערך', 'Features to Pattern'], equalSpacing: ['מרווח שווה', 'Equal spacing'],

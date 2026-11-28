@@ -56,12 +56,13 @@ export function toSWMacro(doc, res) {
     } else if (f.type === 'extrude') {
       if (!done.has(f.sketch)) { ok = false; warn.push(`${f.name}: its sketch was not created`); }
       else {
-        const T = (e) => (e === 'through' ? 1 : e === 'mid' ? 6 : 0);
-        const single = !f.dir2 || f.end === 'mid';
+        const both = f.end === 'throughBoth';
+        const T = (e) => (e === 'through' || e === 'throughBoth' ? 1 : e === 'mid' ? 6 : 0);
+        const single = both ? false : (!f.dir2 || f.end === 'mid');
         const d1 = m(+f.depth || 10), d2 = m(+f.depth2 || 10);
         S.push('  Part.ClearSelection2 True', `  Feats(${qs(f.sketch)}).Select2 False, 0`, '  Dim nf As Object');
-        if (f.op === 'cut') S.push(`  Set nf = FM.FeatureCut4(${vb(single)}, False, ${vb(!!f.rev)}, ${T(f.end)}, ${T(f.end2)}, ${d1}, ${d2}, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 0, 0, False, False)`);
-        else S.push(`  Set nf = FM.FeatureExtrusion3(${vb(single)}, False, ${vb(!!f.rev)}, ${T(f.end)}, ${T(f.end2)}, ${d1}, ${d2}, False, False, False, False, 0, 0, False, False, False, False, True, True, True, 0, 0, False)`);
+        if (f.op === 'cut') S.push(`  Set nf = FM.FeatureCut4(${vb(single)}, False, ${vb(!!f.rev)}, ${T(f.end)}, ${both ? 1 : T(f.end2)}, ${d1}, ${d2}, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 0, 0, False, False)`);
+        else S.push(`  Set nf = FM.FeatureExtrusion3(${vb(single)}, False, ${vb(!!f.rev)}, ${T(f.end)}, ${both ? 1 : T(f.end2)}, ${d1}, ${d2}, False, False, False, False, 0, 0, False, False, False, False, True, True, True, 0, 0, False)`);
         S.push('  AddFeat nf');
       }
     } else if (f.type === 'revolve') {
