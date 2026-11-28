@@ -271,6 +271,8 @@ function sketchSub(S, f, sk, frame, pl) {
   });
   S.push('  SM.AddToDB = False', '  Part.ClearSelection2 True');
   // merge shared endpoints
+  // נקודות ייחוס מהגוף — קבועות
+  for (const [pid, list] of refs) if (pid !== 'O' && sk.pt(pid)?.fixed) S.push(`  Sel ${list[0]}, False: AddC "sgFIXED"`);
   for (const [pid, list] of refs) {
     if (pid === 'O') { for (const r of list) S.push(`  SelOrigin False: Sel ${r}, True: AddC "sgCOINCIDENT"`); continue; }
     for (let i = 1; i < list.length; i++) S.push(`  Sel ${list[0]}, False: Sel ${list[i]}, True: AddC "sgMERGEPOINTS"`);

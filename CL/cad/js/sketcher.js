@@ -1,7 +1,7 @@
 // מצב סקיצה: כלי ציור, היצמדות והסקת יחסים, מידה חכמה, יחסים, גזירה ורדיוס בסקיצה
 import * as THREE from 'three';
 import { Sketch, isDim, DEG } from './sketch.js';
-import { toWorld, v3 } from './model.js';
+import { toWorld, toLocal, v3, edgeFromSegments } from './model.js';
 import { COLORS } from './view.js';
 import { t, getLang } from './i18n.js';
 import { ICONS } from './icons.js';
@@ -545,7 +545,9 @@ export class Sketcher {
     const ts = this.ts; ts.items = ts.items || [];
     const pid = this.sk.pickPoint(p[0], p[1], this.tol);
     const eid = pid ? null : this.sk.pickEntity(p[0], p[1], this.tol);
-    const it = pid ? { k: 'p', id: pid } : eid ? { k: 'e', id: eid } : null;
+    let it = pid ? { k: 'p', id: pid } : eid ? { k: 'e', id: eid } : null;
+    // אם לא נבחרה ישות בסקיצה — מנסים צלע/פינה של הגוף (מידה מקצה הגוף)
+    if (!it) it = this.pickBodyRef(ev);
     // כמו בסולידוורקס: הקשה על קו/מעגל יוצרת מיד מידה. הקשה מיד אחריה על ישות נוספת
     // (בלי לשנות ערך) הופכת אותה למידה בין שתי הישויות (מרחק/זווית)
     const auto = this.autoDim; this.autoDim = null;
@@ -561,13 +563,50 @@ export class Sketcher {
     }
     if (ts.items.some((x) => x.k === it.k && x.id === it.id)) return;
     ts.items.push(it);
-    if (ts.items.length === 1 && it.k === 'e' && this.dimCandidate(ts.items, null)) {
+    if (ts.items.length === 1 && it.k === 'e' && !this.sk.ent(it.id).ref && this.dimCandidate(ts.items, null)) {
       const cid = this.createDim(ts.items, null);
       if (cid) this.autoDim = { cid, item: it, edited: false };
       return;
     }
     if (ts.items.length === 2) this.createDim(ts.items, null);
     this.draw();
+  }
+  // ---------- ייחוס לגוף: צלע/פינה של המודל מוקרנת לסקיצה כגאומטריה קבועה ----------
+  pickBodyRef(ev) {
+    const v = this.view; if (!v.edgeSegs || !v.edgeSegs.length) return null;
+    const tolPx = ev.type === 'touch' ? 16 : 10;
+    const i = v.pickEdge(ev.sx, ev.sy, tolPx); if (i === null) return null;
+    const edge = edgeFromSegments(v.edgeSegs, i);
+    const L = (q) => { const l = toLocal(this.frame, q); return [l[0], l[1]]; };
+    this.push();
+    if (edge.kind === 'line') {
+      for (const q of [edge.a, edge.b]) { const s = v.project(q); if (Math.hypot(s[0] - ev.sx, s[1] - ev.sy) < tolPx) return this.refPoint(L(q)); }
+      const A = L(edge.a), B = L(edge.b);
+      if (Math.hypot(B[0] - A[0], B[1] - A[1]) < 1e-6) return this.refPoint(A);
+      return this.refLine(A, B);
+    }
+    return this.refPoint(L(edge.c));
+  }
+  findRefPoint(P) {
+    return this.sk.points.find((q) => q.ref && Math.hypot(q.x - P[0], q.y - P[1]) < 1e-6);
+  }
+  refPoint(P) {
+    if (Math.hypot(P[0], P[1]) < 1e-6) return { k: 'p', id: 'O' };
+    const ex = this.findRefPoint(P);
+    if (ex) return { k: 'p', id: ex.id };
+    const id = this.sk.addPoint(P[0], P[1]); const q = this.sk.pt(id); q.fixed = true; q.ref = true;
+    this.sk.addEntity({ t: 'point', p: id, ref: true });
+    this.app.toast(getLang() === 'he' ? 'נוספה נקודת ייחוס מהגוף' : 'Reference point added from the model', 1400);
+    return { k: 'p', id };
+  }
+  refLine(A, B) {
+    const pa = this.findRefPoint(A), pb = this.findRefPoint(B);
+    if (pa && pb) { const ex = this.sk.entities.find((e) => e.t === 'line' && e.ref && ((e.a === pa.id && e.b === pb.id) || (e.a === pb.id && e.b === pa.id))); if (ex) return { k: 'e', id: ex.id }; }
+    const mk = (P, ex) => { if (ex) return ex.id; const id = this.sk.addPoint(P[0], P[1]); const q = this.sk.pt(id); q.fixed = true; q.ref = true; return id; };
+    const ia = mk(A, pa), ib = mk(B, pb);
+    const id = this.sk.addEntity({ t: 'line', a: ia, b: ib, cons: true, ref: true });
+    this.app.toast(getLang() === 'he' ? 'נוסף קו ייחוס מצלע הגוף' : 'Reference line added from the model edge', 1400);
+    return { k: 'e', id };
   }
   centerOf(it) { if (it.k === 'p') return it.id; const e = this.sk.ent(it.id); if (e.t === 'circle' || e.t === 'arc') return e.c; if (e.t === 'point') return e.p; return null; }
   dimCandidate(items, place) {
@@ -638,8 +677,8 @@ export class Sketcher {
     const P = (id) => sk.pt(id);
     switch (c.t) {
       case 'dist': { const a = P(c.a), b = P(c.b); if (c.mode === 'h') { c.sgn = Math.sign(b.x - a.x) || 1; return Math.abs(b.x - a.x); } if (c.mode === 'v') { c.sgn = Math.sign(b.y - a.y) || 1; return Math.abs(b.y - a.y); } return Math.hypot(b.x - a.x, b.y - a.y); }
-      case 'pldist': { const l = sk.ent(c.l); const a = P(l.a), b = P(l.b), q = P(c.p); const d = [b.x - a.x, b.y - a.y]; const v = ((q.x - a.x) * d[1] - (q.y - a.y) * d[0]) / Math.hypot(...d); c.sgn = -(Math.sign(v) || 1); return Math.abs(v); }
-      case 'lldist': { const l1 = sk.ent(c.l1), l2 = sk.ent(c.l2); const a = P(l1.a), b = P(l1.b), q = P(l2.a); const d = [b.x - a.x, b.y - a.y]; const v = ((q.x - a.x) * d[1] - (q.y - a.y) * d[0]) / Math.hypot(...d); c.sgn = -(Math.sign(v) || 1); return Math.abs(v); }
+      case 'pldist': { const l = sk.ent(c.l); const a = P(l.a), b = P(l.b), q = P(c.p); const d = [b.x - a.x, b.y - a.y]; const v = ((q.x - a.x) * d[1] - (q.y - a.y) * d[0]) / Math.hypot(...d); c.sgn = Math.sign(v) || 1; return Math.abs(v); }
+      case 'lldist': { const l1 = sk.ent(c.l1), l2 = sk.ent(c.l2); const a = P(l1.a), b = P(l1.b), q = P(l2.a); const d = [b.x - a.x, b.y - a.y]; const v = ((q.x - a.x) * d[1] - (q.y - a.y) * d[0]) / Math.hypot(...d); c.sgn = Math.sign(v) || 1; return Math.abs(v); }
       case 'diam': return 2 * sk.radius(sk.ent(c.e));
       case 'rad': return sk.radius(sk.ent(c.e));
       case 'angle': return c.value;
@@ -736,9 +775,11 @@ export class Sketcher {
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(evalNum(inp.value), true); } if (e.key === 'Escape') { this.closeModify(); } });
     document.body.append(el);
     const er = el.getBoundingClientRect();
-    let x = r.left + sx + 16, y = r.top + sy - er.height - 10;
-    if (x + er.width > innerWidth - 8) x = innerWidth - er.width - 8; if (y < 8) y = r.top + sy + 20;
-    if (y + er.height > innerHeight - 8) y = Math.max(8, innerHeight - er.height - 8);
+    // החלון נצמד לפינה השמאלית של אזור הגרפיקה, בצד הרחוק מהמידה — כדי לא להסתיר ישויות שרוצים להקיש עליהן
+    let x = r.left + 12;
+    let y = sy < r.height / 2 ? r.top + r.height - er.height - 12 : r.top + 12;
+    if (sx < er.width + 40 && r.width > er.width * 2 + 80) x = r.left + r.width - er.width - 80;
+    y = Math.max(8, Math.min(innerHeight - er.height - 8, y));
     el.style.left = x + 'px'; el.style.top = y + 'px';
     this.modifyEl = el;
     setTimeout(() => { inp.focus(); inp.select(); }, 30);
@@ -801,6 +842,7 @@ export class Sketcher {
       if (this.hov === 'e:' + e.id) return COLORS.hover;
       const bad = [...(st.bad || [])].some((cid) => { const c = sk.cons.find((x) => x.id === cid); return c && sk.consRefs(c).ents.includes(e.id); });
       if (bad) return COLORS.over;
+      if (e.ref) return 0xc2410c;
       if (e.cons) return 0x2a4fb0;
       return st.ents && st.ents[e.id] ? COLORS.full : COLORS.under;
     };
