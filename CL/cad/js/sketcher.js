@@ -28,7 +28,7 @@ export class Sketcher {
   }
 
   // ---------- עזר ----------
-  get tolPx() { return this._lastType === 'touch' ? 18 : 11; }
+  get tolPx() { return this._lastType === 'touch' ? 26 : 16; }
   get tol() { return this.tolPx * this.view.wpp; }
   local(ev) { this._lastType = ev.type; return this.view.toPlane(this.frame, ev.sx, ev.sy); }
   W(x, y) { return toWorld(this.frame, x, y); }
@@ -91,14 +91,18 @@ export class Sketcher {
     const ex = opts.exclude || new Set();
     const pid = this.sk.pickPoint(x, y, tol, ex);
     if (pid) { const q = this.sk.pt(pid); return { x: q.x, y: q.y, pid, kind: 'pt' }; }
+    // פינות של הגוף
+    if (!opts.noBody) { const bv = this.bodyVertexAt(ev); if (bv) return { x: bv[0], y: bv[1], kind: 'pt', bodyV: true }; }
     // נקודות אמצע
     for (const e of this.sk.entities) {
       if (e.t !== 'line' || (opts.exEnt && opts.exEnt.has(e.id))) continue;
       const a = this.sk.pt(e.a), b = this.sk.pt(e.b); const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       if (Math.hypot(mx - x, my - y) < tol * 0.8) return { x: mx, y: my, kind: 'mid', ent: e.id };
     }
-    const eid = this.sk.pickEntity(x, y, tol * 0.7, opts.exEnt);
+    const eid = this.sk.pickEntity(x, y, tol * 0.85, opts.exEnt);
     if (eid) { const [px, py] = this.sk.projectOn(this.sk.ent(eid), x, y); return { x: px, y: py, kind: 'on', ent: eid }; }
+    // צלעות של הגוף
+    if (!opts.noBody) { const be = this.bodyEdgeAt(ev, x, y); if (be) return { x: be[0], y: be[1], kind: 'on', bodyE: true }; }
     const out = { x, y, kind: 'free' };
     // אופקי/אנכי מנקודת ייחוס
     if (opts.from) {
@@ -119,8 +123,43 @@ export class Sketcher {
     }
     return out;
   }
+  // פינות הגוף (קודקודים שאינם באמצע קו ישר/קשת), מוקרנות למישור הסקיצה
+  bodyCorners() {
+    const segs = this.view.edgeSegs; if (!segs) return [];
+    if (this._bcSegs === segs) return this._bc;
+    const map = new Map(); const key = (p) => p.map((v) => Math.round(v * 1e4)).join(',');
+    for (let i = 0; i < segs.length / 6; i++) {
+      const a = [segs[i * 6], segs[i * 6 + 1], segs[i * 6 + 2]], b = [segs[i * 6 + 3], segs[i * 6 + 4], segs[i * 6 + 5]];
+      const d = v3.norm(v3.sub(b, a));
+      for (const [p, dd] of [[a, d], [b, v3.mul(d, -1)]]) { const k = key(p); let e = map.get(k); if (!e) { e = { p, dirs: [] }; map.set(k, e); } e.dirs.push(dd); }
+    }
+    const out = [];
+    for (const [, e] of map) if (e.dirs.length !== 2 || v3.dot(e.dirs[0], e.dirs[1]) > -0.94) out.push(e.p);
+    this._bcSegs = segs; this._bc = out;
+    return out;
+  }
+  bodyVertexAt(ev) {
+    let best = null, bd = this.tolPx;
+    for (const p of this.bodyCorners()) {
+      const s = this.view.project(p); const d = Math.hypot(s[0] - ev.sx, s[1] - ev.sy);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (!best) return null;
+    const l = toLocal(this.frame, best); return [l[0], l[1]];
+  }
+  bodyEdgeAt(ev, x, y) {
+    const v = this.view; if (!v.edgeSegs) return null;
+    const i = v.pickEdge(ev.sx, ev.sy, this.tolPx * 0.8); if (i === null) return null;
+    const s = v.edgeSegs;
+    const A = toLocal(this.frame, [s[i * 6], s[i * 6 + 1], s[i * 6 + 2]]), B = toLocal(this.frame, [s[i * 6 + 3], s[i * 6 + 4], s[i * 6 + 5]]);
+    const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy;
+    if (L2 < 1e-12) return [A[0], A[1]];
+    const t = Math.max(0, Math.min(1, ((x - A[0]) * dx + (y - A[1]) * dy) / L2));
+    return [A[0] + t * dx, A[1] + t * dy];
+  }
   resolve(s, noConstraint) {
     if (s.pid) return s.pid;
+    if (s.bodyV) return this.refPoint([s.x, s.y], true).id;
     const pid = this.sk.addPoint(s.x, s.y);
     if (!noConstraint && s.ent) {
       const e = this.sk.ent(s.ent);
@@ -590,13 +629,13 @@ export class Sketcher {
   findRefPoint(P) {
     return this.sk.points.find((q) => q.ref && Math.hypot(q.x - P[0], q.y - P[1]) < 1e-6);
   }
-  refPoint(P) {
+  refPoint(P, quiet) {
     if (Math.hypot(P[0], P[1]) < 1e-6) return { k: 'p', id: 'O' };
     const ex = this.findRefPoint(P);
     if (ex) return { k: 'p', id: ex.id };
     const id = this.sk.addPoint(P[0], P[1]); const q = this.sk.pt(id); q.fixed = true; q.ref = true;
     this.sk.addEntity({ t: 'point', p: id, ref: true });
-    this.app.toast(getLang() === 'he' ? 'נוספה נקודת ייחוס מהגוף' : 'Reference point added from the model', 1400);
+    if (!quiet) this.app.toast(getLang() === 'he' ? 'נוספה נקודת ייחוס מהגוף' : 'Reference point added from the model', 1400);
     return { k: 'p', id };
   }
   refLine(A, B) {
