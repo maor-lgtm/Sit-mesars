@@ -51,7 +51,7 @@ class App {
         h('span', { cls: 'sep' }), qa('undo', t('undo') + ' (Ctrl+Z)', () => this.undo(), 'btnUndo'), qa('redo', t('redo'), () => this.redo(), 'btnRedo'),
         h('span', { cls: 'sep' }), qa('rebuild', t('rebuild') + ' (Ctrl+B)', () => { this.rebuildAll(); this.toast(t('rebuild')); }), qa('options', t('options'), (e) => this.optionsMenu(e.currentTarget))),
       this.titleEl,
-      h('div', { cls: 'right' }, qa('lang', t('language'), () => { setLang(getLang() === 'he' ? 'en' : 'he'); this.rebuildShellText(); }), qa('help', t('help'), () => this.helpDialog())),
+      h('div', { cls: 'right' }, qa('help', t('help'), () => this.helpDialog())),
     ));
     // מנהל הפקודות
     root.append(h('section', { id: 'cmdmgr' }, h('div', { id: 'cmdbtns' }), h('div', { id: 'cmdtabs' })));
@@ -284,8 +284,16 @@ class App {
     d._id = 'd' + Date.now().toString(36);
     return d;
   }
+  // שמות ברירת מחדל בעברית ממסמכים ישנים ← אנגלית
+  localizeNames(doc) {
+    const map = { 'סקיצה': 'n_sketch', 'בליטה-שיחול': 'n_extrude', 'חיתוך-שיחול': 'n_cut', 'סיבוב': 'n_revolve', 'חיתוך-סיבוב': 'n_revcut', 'רדיוס': 'n_fillet', 'שיפוע': 'n_chamfer', 'מערך-קווי': 'n_lpattern', 'מערך-מעגלי': 'n_cpattern', 'מראה': 'n_mirror', 'מישור': 'n_plane', 'חלק': 'part' };
+    const fix = (name) => { const m = /^(.*?)(\d+)$/.exec(name || ''); return m && map[m[1]] ? t(map[m[1]]) + m[2] : name; };
+    doc.name = fix(doc.name);
+    for (const f of doc.features) f.name = fix(f.name);
+  }
   setDoc(doc, fit) {
     if (this.skm) this.exitSketch(false, true);
+    this.localizeNames(doc);
     this.closePM();
     this.doc = doc;
     this.view.bodyColor = doc.color || '#c8ccd4';
@@ -783,8 +791,9 @@ class App {
     const exists = this.sel.findIndex((s) => s.kind === item.kind && (s.id === item.id && s.which === item.which));
     if (multi) { if (exists >= 0) this.sel.splice(exists, 1); else this.sel.push(item); }
     else this.sel = [item];
+    const rect = row ? row.getBoundingClientRect() : null;
     this.refresh();
-    if (row) this.contextBar(row.getBoundingClientRect(), item);
+    if (rect) this.contextBar(rect, item);
   }
   // סרגל הקשר (כמו בסולידוורקס): אייקונים קטנים ליד הבחירה
   contextBar(rect, item) {

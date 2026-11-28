@@ -81,9 +81,9 @@ const S = {
   unitsLbl: ['יחידות', 'Units'], dateLbl: ['תאריך', 'Date'], view: ['מבט', 'View'], state: ['מצב', 'Status'],
 };
 
-let lang = 'he';
-try { lang = localStorage.getItem('padcad.lang') || 'he'; } catch (e) { /* */ }
+let lang = 'en';
+try { lang = localStorage.getItem('padcad.ui') || 'en'; } catch (e) { /* */ }
 export function getLang() { return lang; }
-export function setLang(l) { lang = l; try { localStorage.setItem('padcad.lang', l); } catch (e) { /* */ } }
+export function setLang(l) { lang = l; try { localStorage.setItem('padcad.ui', l); } catch (e) { /* */ } }
 export function t(k) { const s = S[k]; if (!s) return k; return lang === 'he' ? s[0] : s[1]; }
 export function tt(k) { const s = S[k]; if (!s) return k; return lang === 'he' ? `${s[0]} (${s[1]})` : s[1]; }
