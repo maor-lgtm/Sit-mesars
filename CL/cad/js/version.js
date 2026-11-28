@@ -1,2 +1,2 @@
 // מספר גרסה — לעדכן יחד עם version.json
-export const VERSION = '9';
+export const VERSION = '10';

@@ -709,11 +709,11 @@ export class Sketcher {
       h('div', { cls: 'mod-h' }, t('modify')),
       h('div', { cls: 'mod-r' }, inp,
         h('button', { cls: 'mok', title: t('ok'), onclick: () => apply(evalNum(inp.value), true), html: ICONS.ok }),
-        h('button', { cls: 'mno', title: t('cancel'), onclick: () => { apply(old, true); }, html: ICONS.cancel })),
+        h('button', { cls: 'mno', title: t('cancel'), onclick: () => this.closeModify(), html: ICONS.cancel })),
       modeBtns, null);
     // מקלדת מספרים
     let fresh = true;
-    const live = () => { const v = evalNum(inp.value); if (Number.isFinite(v)) apply(v, false); };
+    const live = () => {}; // הסקיצה משתנה רק אחרי אישור (✓)
     const press = (k) => {
       if (k === 'ok') { apply(evalNum(inp.value), true); return; }
       if (k === 'back') { inp.value = fresh ? '' : inp.value.slice(0, -1); fresh = false; live(); return; }
@@ -733,8 +733,7 @@ export class Sketcher {
     }
     el.append(pad);
     inp.addEventListener('keydown', () => { fresh = false; });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(evalNum(inp.value), true); } if (e.key === 'Escape') { apply(old, true); } });
-    inp.addEventListener('input', () => { const v = evalNum(inp.value); if (Number.isFinite(v)) apply(v, false); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(evalNum(inp.value), true); } if (e.key === 'Escape') { this.closeModify(); } });
     document.body.append(el);
     const er = el.getBoundingClientRect();
     let x = r.left + sx + 16, y = r.top + sy - er.height - 10;
