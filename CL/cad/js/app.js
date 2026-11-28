@@ -5,7 +5,7 @@ import { Sketch, emptySketchData } from './sketch.js';
 import { View } from './view.js';
 import { Sketcher } from './sketcher.js';
 import { t, tt, getLang, setLang } from './i18n.js';
-import { icon, ICONS } from './icons.js';
+import { icon, ICONS, installIconDefs } from './icons.js';
 import { toSWMacro, edgePoint } from './swmacro.js';
 import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE } from './export.js';
 
@@ -27,6 +27,7 @@ class App {
     this.tab = 'features';
     this.fingerDraws = false;
     try { this.fingerDraws = localStorage.getItem('padcad.finger') === '1'; } catch (e) { /* */ }
+    installIconDefs();
     this.buildShell();
     this.view = new View($('#gfx'), $('#overlay'));
     this.view.fingerDraws = this.fingerDraws;
@@ -166,7 +167,7 @@ class App {
       if (d.sep) { box.append(h('span', { cls: 'csep' })); continue; }
       const needSketch = this.tab === 'sketch' && !['sketchCmd', 'exitSketch', 'normalTo'].includes(d.k) && !this.skm;
       const b = h('button', { cls: 'cbtn' + (d.big ? ' big' : '') + (tool === d.k ? ' on' : '') + (needSketch ? ' dis' : ''), title: tt(d.k), onclick: () => { if (needSketch) { this.cmdSketch(); return; } this.closePopups(); d.fn(); } },
-        h('span', { cls: 'ci', html: ICONS[d.icon || d.k] }), h('span', { cls: 'cl' }, t(d.k)));
+        h('span', { cls: 'ci cat-' + this.tab, html: ICONS[d.icon || d.k] }), h('span', { cls: 'cl' }, t(d.k)));
       box.append(b);
     }
     const tabs = $('#cmdtabs'); tabs.innerHTML = '';

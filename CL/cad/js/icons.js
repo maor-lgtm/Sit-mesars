@@ -1,99 +1,145 @@
-// אייקונים וקטוריים בסגנון תוכנות CAD
-const Y = '#fcd34d', YD = '#b45309', YL = '#fef3c7', G = '#cbd5e1', GD = '#475569', GL = '#f1f5f9', B = '#2563eb', R = '#ef4444', GR = '#16a34a', K = '#1e293b';
-const box = (x, y, w, h, d, fill = Y, dark = YD, light = YL) => {
-  // תיבה איזומטרית: x,y = פינה קדמית-תחתונה
+// אייקונים מודרניים: מילוי בהדרגות צבע, צורות מעוגלות, הדגשות אור עדינות
+const DEFS = `<defs>
+<linearGradient id="gAm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset="1" stop-color="#f59e0b"/></linearGradient>
+<linearGradient id="gAmT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffbeb"/><stop offset="1" stop-color="#fcd34d"/></linearGradient>
+<linearGradient id="gAmS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#b45309"/></linearGradient>
+<linearGradient id="gSl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2e8f0"/><stop offset="1" stop-color="#94a3b8"/></linearGradient>
+<linearGradient id="gSlT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cbd5e1"/></linearGradient>
+<linearGradient id="gSlS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#94a3b8"/><stop offset="1" stop-color="#475569"/></linearGradient>
+<linearGradient id="gBl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient>
+<linearGradient id="gBlL" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#dbeafe"/><stop offset="1" stop-color="#93c5fd"/></linearGradient>
+<linearGradient id="gGr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4ade80"/><stop offset="1" stop-color="#15803d"/></linearGradient>
+<linearGradient id="gRd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fb7185"/><stop offset="1" stop-color="#dc2626"/></linearGradient>
+<linearGradient id="gPl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bfdbfe" stop-opacity=".95"/><stop offset="1" stop-color="#60a5fa" stop-opacity=".75"/></linearGradient>
+</defs>`;
+const svg = (inner) => `<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">${DEFS}${inner}</svg>`;
+const P = (...ps) => ps.map((p) => p.join(',')).join(' ');
+const BL = '#2563eb', INK = '#1e293b';
+
+// תיבה איזומטרית עם הדגשות: x,y = פינה קדמית-תחתונה
+function box(x, y, w, h, d, kind = 'am', o = {}) {
+  const [front, top, side, edge] = kind === 'am' ? ['url(#gAm)', 'url(#gAmT)', 'url(#gAmS)', '#b45309'] : kind === 'sl' ? ['url(#gSl)', 'url(#gSlT)', 'url(#gSlS)', '#475569'] : ['none', 'none', 'none', INK];
   const a = [x, y], b = [x + w, y - w * 0.5], c = [x + w, y - w * 0.5 - h], dd = [x, y - h];
-  const e = [x - d, y - d * 0.5], f = [x - d, y - d * 0.5 - h];
-  const g = [x + w - d, y - w * 0.5 - d * 0.5 - h];
-  const P = (...ps) => ps.map((p) => p.join(',')).join(' ');
-  return `<polygon points="${P(a, b, c, dd)}" fill="${fill}" stroke="${dark}" stroke-width="1.25" stroke-linejoin="round"/>` +
-    `<polygon points="${P(a, dd, f, e)}" fill="${dark}" fill-opacity=".45" stroke="${dark}" stroke-width="1.25" stroke-linejoin="round"/>` +
-    `<polygon points="${P(dd, c, g, f)}" fill="${light}" stroke="${dark}" stroke-width="1.25" stroke-linejoin="round"/>`;
+  const e = [x - d, y - d * 0.5], f = [x - d, y - d * 0.5 - h], g = [x + w - d, y - w * 0.5 - d * 0.5 - h];
+  const sw = o.sw ?? 1.1;
+  return `<polygon points="${P(a, b, c, dd)}" fill="${front}" stroke="${edge}" stroke-width="${sw}" stroke-linejoin="round"/>` +
+    `<polygon points="${P(a, dd, f, e)}" fill="${side}" stroke="${edge}" stroke-width="${sw}" stroke-linejoin="round"/>` +
+    `<polygon points="${P(dd, c, g, f)}" fill="${top}" stroke="${edge}" stroke-width="${sw}" stroke-linejoin="round"/>` +
+    (kind !== 'wire' ? `<path d="M${dd[0] + 1.2} ${dd[1] - 0.2}L${c[0] - 1.5} ${c[1] + 0.4}" stroke="#fff" stroke-opacity=".75" stroke-width="1" stroke-linecap="round"/>` : '');
+}
+const arrow = (x1, y1, x2, y2, col = 'url(#gGr)', w = 2.6) => {
+  const a = Math.atan2(y2 - y1, x2 - x1), s = 4.2;
+  const p1 = [x2 - s * Math.cos(a - 0.55), y2 - s * Math.sin(a - 0.55)], p2 = [x2 - s * Math.cos(a + 0.55), y2 - s * Math.sin(a + 0.55)];
+  const c = col.startsWith('url') ? (col.includes('Rd') ? '#dc2626' : col.includes('Bl') ? BL : '#16a34a') : col;
+  return `<path d="M${x1} ${y1}L${(x2 - 2.2 * Math.cos(a)).toFixed(2)} ${(y2 - 2.2 * Math.sin(a)).toFixed(2)}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/><path d="M${x2} ${y2}L${p1[0].toFixed(2)} ${p1[1].toFixed(2)}L${p2[0].toFixed(2)} ${p2[1].toFixed(2)}Z" fill="${c}" stroke="${c}" stroke-width="1.2" stroke-linejoin="round"/>`;
 };
-const arrowUp = (x, y, l, col = GR) => `<path d="M${x} ${y}v-${l}" stroke="${col}" stroke-width="2.2"/><path d="M${x - 3.5} ${y - l + 3}l3.5-5 3.5 5z" fill="${col}"/>`;
-const svg = (inner) => `<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">${inner}</svg>`;
+const dot = (x, y, r = 2.3) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="${BL}" stroke-width="1.6"/>`;
+const stroke = (d, w = 2.6, col = 'url(#gBl)', extra = '') => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const pencil = (x, y) => `<g transform="translate(${x} ${y}) rotate(40)"><rect x="-2.6" y="-11" width="5.2" height="13" rx="1.4" fill="url(#gAm)" stroke="#b45309" stroke-width=".9"/><rect x="-2.6" y="-13.5" width="5.2" height="3" rx="1.2" fill="#fb7185" stroke="#be123c" stroke-width=".8"/><path d="M-2.6 2L0 6.5L2.6 2Z" fill="#fde68a" stroke="#b45309" stroke-width=".9" stroke-linejoin="round"/><path d="M-0.9 5L0 6.5L0.9 5Z" fill="${INK}"/></g>`;
+const circleBadge = (fill, inner) => `<circle cx="16" cy="16" r="13" fill="${fill}"/><circle cx="16" cy="16" r="13" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.2"/>${inner}`;
+const cyl = (cx, top, bot, rx, ry, kind = 'am') => {
+  const [body, cap, edge] = kind === 'am' ? ['url(#gAm)', 'url(#gAmT)', '#b45309'] : ['url(#gSl)', 'url(#gSlT)', '#475569'];
+  return `<path d="M${cx - rx} ${top}V${bot}A${rx} ${ry} 0 0 0 ${cx + rx} ${bot}V${top}" fill="${body}" stroke="${edge}" stroke-width="1.1"/><ellipse cx="${cx}" cy="${top}" rx="${rx}" ry="${ry}" fill="${cap}" stroke="${edge}" stroke-width="1.1"/>`;
+};
 
 export const ICONS = {
-  extrude: svg(box(12, 29, 13, 9, 9) + `<polygon points="12,20 25,13.5 16,9 3,15.5" fill="none" stroke="${B}" stroke-width="1.4"/>` + arrowUp(14, 13, 11)),
-  cut: svg(box(12, 29, 13, 12, 9, G, GD, GL) + `<polygon points="11,17.5 17,14.5 12.5,12.3 6.5,15.3" fill="#7a8494" stroke="${R}" stroke-width="1.3"/>` + `<path d="M12 4v8" stroke="${R}" stroke-width="2.2"/><path d="M8.5 9l3.5 5 3.5-5z" fill="${R}"/>`),
-  revolve: svg(`<ellipse cx="16" cy="25" rx="11" ry="4.5" fill="${YD}" fill-opacity=".5" stroke="${YD}"/><rect x="5" y="9" width="22" height="16" fill="${Y}" stroke="none"/><path d="M5 9v16M27 9v16" stroke="${YD}"/><ellipse cx="16" cy="9" rx="11" ry="4.5" fill="${YL}" stroke="${YD}"/><path d="M16 2v28" stroke="${K}" stroke-dasharray="4 2 1 2" stroke-width="1"/><path d="M24 15a8 3 0 1 1-6 3" fill="none" stroke="${GR}" stroke-width="2"/><path d="M17 15.5l1 5 3.5-3z" fill="${GR}"/>`),
-  revcut: svg(`<ellipse cx="16" cy="25" rx="11" ry="4.5" fill="${GD}" fill-opacity=".5" stroke="${GD}"/><rect x="5" y="9" width="22" height="16" fill="${G}"/><path d="M5 9v16M27 9v16" stroke="${GD}"/><ellipse cx="16" cy="9" rx="11" ry="4.5" fill="${GL}" stroke="${GD}"/><path d="M9 13h14v8H9z" fill="#7a8494" stroke="${R}"/><path d="M16 2v28" stroke="${K}" stroke-dasharray="4 2 1 2" stroke-width="1"/>`),
-  fillet: svg(`<path d="M4 27V12h10a10 10 0 0 1 10 10v5z" fill="${Y}" stroke="${YD}"/><path d="M14 12a10 10 0 0 1 10 10" fill="none" stroke="${R}" stroke-width="2.4"/><path d="M14 12h-10M24 22v5" stroke="${YD}"/><path d="M14 22l5.5-5.5" stroke="${K}" stroke-width="1"/><circle cx="14" cy="22" r="1.4" fill="${K}"/>`),
-  chamfer: svg(`<path d="M4 27V12h11l9 9v6z" fill="${Y}" stroke="${YD}"/><path d="M15 12l9 9" stroke="${R}" stroke-width="2.4"/>`),
-  lpattern: svg(box(6, 29, 6, 6, 5) + box(15, 24.5, 6, 6, 5, G, GD, GL) + box(24, 20, 6, 6, 5, G, GD, GL) + `<path d="M3 11l23-11" stroke="${GR}" stroke-width="1.8"/><path d="M26 0l-5 .3 2 3.6z" fill="${GR}"/>`),
-  cpattern: svg(`<circle cx="16" cy="16" r="10" fill="none" stroke="${K}" stroke-dasharray="3 2"/><circle cx="16" cy="6" r="3.6" fill="${Y}" stroke="${YD}"/><circle cx="26" cy="16" r="3.6" fill="${G}" stroke="${GD}"/><circle cx="16" cy="26" r="3.6" fill="${G}" stroke="${GD}"/><circle cx="6" cy="16" r="3.6" fill="${G}" stroke="${GD}"/><circle cx="16" cy="16" r="1.5" fill="${K}"/>`),
-  mirror: svg(`<path d="M16 2v28" stroke="${B}" stroke-width="1.5" stroke-dasharray="4 2"/><path d="M4 24l9-3V9L4 12z" fill="${Y}" stroke="${YD}"/><path d="M28 24l-9-3V9l9 3z" fill="${G}" stroke="${GD}"/>`),
-  plane: svg(`<polygon points="3,22 19,27 29,12 13,7" fill="#a9c8ec" fill-opacity=".8" stroke="${B}" stroke-width="1.3"/><path d="M16 17v-14" stroke="${GR}" stroke-width="1.8"/><path d="M13 6l3-4 3 4z" fill="${GR}"/>`),
-  refGeom: svg(`<polygon points="3,22 19,27 29,12 13,7" fill="#a9c8ec" fill-opacity=".8" stroke="${B}" stroke-width="1.3"/><path d="M8 4l18 24" stroke="${K}" stroke-dasharray="4 2 1 2"/>`),
-  sketch: svg(`<rect x="3" y="9" width="18" height="15" fill="none" stroke="${B}" stroke-width="1.8"/><circle cx="12" cy="16.5" r="4" fill="none" stroke="${B}" stroke-width="1.5"/><path d="M19 24l9-15 3 2-9 15-4 1z" fill="#f3d25d" stroke="${K}" stroke-width=".9"/><path d="M28 9l1.6-2.6 3 2-1.6 2.6z" fill="#e98" stroke="${K}" stroke-width=".9"/>`),
-  exitSketch: svg(`<rect x="3" y="9" width="15" height="13" fill="none" stroke="${B}" stroke-width="1.8"/><path d="M14 25h14" stroke="${GR}" stroke-width="2.4"/><path d="M24 20l5 5-5 5" fill="none" stroke="${GR}" stroke-width="2.4"/>`),
-  smartDim: svg(`<path d="M4 25h24" stroke="${K}" stroke-width="1.3"/><path d="M4 20v9M28 20v9" stroke="${K}"/><path d="M4 25l4-2.4v4.8zM28 25l-4-2.4v4.8z" fill="${K}"/><path d="M6 15l14-11 3 3-14 11-4 1z" fill="#f3d25d" stroke="${K}" stroke-width=".9"/><text x="13" y="21" font-size="7" font-family="Arial" fill="${B}" font-weight="bold">25</text>`),
-  line: svg(`<path d="M5 26L27 6" stroke="${B}" stroke-width="2.2"/><rect x="3" y="24" width="4" height="4" fill="#fff" stroke="${K}"/><rect x="25" y="4" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  centerline: svg(`<path d="M5 26L27 6" stroke="${B}" stroke-width="2" stroke-dasharray="6 2 1.5 2"/>`),
-  rect: svg(`<rect x="5" y="8" width="22" height="16" fill="none" stroke="${B}" stroke-width="2.2"/><rect x="3" y="22" width="4" height="4" fill="#fff" stroke="${K}"/><rect x="25" y="6" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  crect: svg(`<rect x="5" y="8" width="22" height="16" fill="none" stroke="${B}" stroke-width="2.2"/><path d="M5 8l22 16M27 8L5 24" stroke="${B}" stroke-dasharray="2 2" stroke-width="1"/><rect x="14" y="14" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  circle: svg(`<circle cx="16" cy="16" r="11" fill="none" stroke="${B}" stroke-width="2.2"/><path d="M16 16l8-7.5" stroke="${K}" stroke-width="1"/><rect x="14" y="14" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  carc: svg(`<path d="M27 16A11 11 0 0 0 8 8.5" fill="none" stroke="${B}" stroke-width="2.2"/><path d="M16 16h11M16 16L8 8.5" stroke="${K}" stroke-width=".9" stroke-dasharray="2 1.5"/><rect x="14" y="14" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  arc3: svg(`<path d="M4 24Q16 0 28 24" fill="none" stroke="${B}" stroke-width="2.2"/><rect x="2" y="22" width="4" height="4" fill="#fff" stroke="${K}"/><rect x="26" y="22" width="4" height="4" fill="#fff" stroke="${K}"/><rect x="14" y="10" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  tarc: svg(`<path d="M3 26h13" stroke="${B}" stroke-width="2.2"/><path d="M16 26a9 9 0 0 0 9-12" fill="none" stroke="${B}" stroke-width="2.2"/><rect x="14" y="24" width="4" height="4" fill="#fff" stroke="${K}"/>`),
-  slot: svg(`<path d="M10 9h12a7 7 0 0 1 0 14H10a7 7 0 0 1 0-14z" fill="none" stroke="${B}" stroke-width="2.2"/><path d="M10 16h12" stroke="${K}" stroke-dasharray="2 2"/>`),
-  polygon: svg(`<polygon points="16,4 26.4,10 26.4,22 16,28 5.6,22 5.6,10" fill="none" stroke="${B}" stroke-width="2.2"/><circle cx="16" cy="16" r="12" fill="none" stroke="${K}" stroke-dasharray="2 2" stroke-width=".8"/>`),
-  point: svg(`<circle cx="16" cy="16" r="3.5" fill="${B}"/><path d="M16 6v5M16 21v5M6 16h5M21 16h5" stroke="${K}" stroke-width="1"/>`),
-  skfillet: svg(`<path d="M5 5v12a10 10 0 0 0 10 10h12" fill="none" stroke="${B}" stroke-width="2.2"/><path d="M5 17v10h10" stroke="${K}" stroke-dasharray="2 2" fill="none"/>`),
-  trim: svg(`<path d="M4 16h24M16 4v24" stroke="${B}" stroke-width="2.2"/><path d="M22 16h6" stroke="${R}" stroke-width="2.6"/><path d="M8 26l5-5M13 26l-5-5" stroke="${K}" stroke-width="1.4"/><circle cx="7" cy="27" r="2" fill="none" stroke="${K}"/><circle cx="14" cy="27" r="2" fill="none" stroke="${K}"/>`),
-  construction: svg(`<path d="M5 26L27 6" stroke="${B}" stroke-width="2" stroke-dasharray="5 3"/><rect x="11" y="12" width="9" height="9" fill="#fff" stroke="${K}"/>`),
-  addRel: svg(`<rect x="4" y="4" width="11" height="11" fill="#e6f5e6" stroke="${GR}"/><path d="M6 9.5h7" stroke="${K}" stroke-width="1.6"/><rect x="17" y="17" width="11" height="11" fill="#e6f5e6" stroke="${GR}"/><path d="M19.5 25l6-6M19.5 21l2-2" stroke="${K}" stroke-width="1.4"/><path d="M13 22h-4v-4" fill="none" stroke="${GR}" stroke-width="1.6"/>`),
-  measure: svg(`<rect x="2" y="12" width="28" height="9" rx="1" fill="#f3d25d" stroke="${K}" stroke-width="1"/><path d="M6 12v4M10 12v3M14 12v4M18 12v3M22 12v4M26 12v3" stroke="${K}"/>`),
-  mass: svg(`<path d="M7 27l3-14h12l3 14z" fill="${G}" stroke="${GD}"/><circle cx="16" cy="9" r="4" fill="none" stroke="${GD}" stroke-width="2"/><text x="11.5" y="24" font-size="8" font-family="Arial" font-weight="bold" fill="${K}">kg</text>`),
-  section: svg(box(12, 29, 13, 12, 9, G, GD, GL) + `<polygon points="5.5,24 18.5,17.5 18.5,5.5 5.5,12" fill="#ff9a9a" fill-opacity=".75" stroke="${R}" stroke-width="1"/>`),
-  new: svg(`<path d="M7 3h12l6 6v20H7z" fill="#fff" stroke="${GD}"/><path d="M19 3v6h6" fill="none" stroke="${GD}"/><path d="M22 18v10M17 23h10" stroke="${GR}" stroke-width="2.4"/>`),
-  open: svg(`<path d="M3 9h9l2 2h13v15H3z" fill="#f6d36b" stroke="${YD}"/><path d="M3 26l4-11h24l-4 11z" fill="#fbe3a0" stroke="${YD}"/>`),
-  save: svg(`<path d="M4 4h20l4 4v20H4z" fill="#3b6fc4" stroke="#1d3f7a"/><rect x="9" y="4" width="13" height="8" fill="#e8eef8"/><rect x="8" y="17" width="16" height="11" fill="#fff"/>`),
-  undo: svg(`<path d="M9 12h11a7 7 0 0 1 0 14h-6" fill="none" stroke="${K}" stroke-width="2.2"/><path d="M3 12l7-6v12z" fill="${K}"/>`),
-  redo: svg(`<path d="M23 12H12a7 7 0 0 0 0 14h6" fill="none" stroke="${K}" stroke-width="2.2"/><path d="M29 12l-7-6v12z" fill="${K}"/>`),
-  rebuild: svg(`<rect x="10" y="2" width="12" height="28" rx="3" fill="${K}"/><circle cx="16" cy="8" r="3.2" fill="#e33"/><circle cx="16" cy="16" r="3.2" fill="#fc3"/><circle cx="16" cy="24" r="3.2" fill="#3c3"/>`),
-  options: svg(`<circle cx="16" cy="16" r="5" fill="none" stroke="${K}" stroke-width="2.4"/><path d="M16 3v5M16 24v5M3 16h5M24 16h5M6.8 6.8l3.5 3.5M21.7 21.7l3.5 3.5M6.8 25.2l3.5-3.5M21.7 10.3l3.5-3.5" stroke="${K}" stroke-width="2.6"/>`),
-  help: svg(`<circle cx="16" cy="16" r="13" fill="#3b6fc4"/><text x="11" y="23" font-size="19" font-family="Arial" font-weight="bold" fill="#fff">?</text>`),
-  ok: svg(`<path d="M5 17l7 7L27 8" fill="none" stroke="#2c9c3a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`),
-  cancel: svg(`<path d="M7 7l18 18M25 7L7 25" stroke="#d22" stroke-width="4.5" stroke-linecap="round"/>`),
-  zoomFit: svg(`<circle cx="13" cy="13" r="8" fill="#eaf2ff" stroke="${K}" stroke-width="2"/><path d="M19 19l9 9" stroke="${K}" stroke-width="3"/><rect x="8.5" y="8.5" width="9" height="9" fill="none" stroke="${B}" stroke-width="1.6"/>`),
-  prevView: svg(`<circle cx="13" cy="13" r="8" fill="#eaf2ff" stroke="${K}" stroke-width="2"/><path d="M19 19l9 9" stroke="${K}" stroke-width="3"/><path d="M15 9l-5 4 5 4" fill="none" stroke="${B}" stroke-width="2"/>`),
-  viewOrient: svg(box(14, 27, 12, 12, 10, '#dfe8f6', '#43618e', '#fff') + `<polygon points="14,27 26,21 26,9 14,15" fill="#7ea6e0" stroke="#43618e"/>`),
-  displayStyle: svg(box(14, 27, 12, 12, 10, Y, K, YL)),
-  hideShow: svg(`<path d="M2 16s5-8 14-8 14 8 14 8-5 8-14 8S2 16 2 16z" fill="#fff" stroke="${K}" stroke-width="1.6"/><circle cx="16" cy="16" r="5" fill="#3b6fc4"/><circle cx="16" cy="16" r="2" fill="${K}"/>`),
-  appearance: svg(`<circle cx="16" cy="16" r="12" fill="#e9eef5" stroke="${GD}"/><circle cx="11" cy="11" r="3" fill="#e33"/><circle cx="20" cy="10" r="3" fill="#3b6fc4"/><circle cx="23" cy="18" r="3" fill="#2a9d3a"/><circle cx="12" cy="20" r="3" fill="#fc3"/>`),
-  tree: svg(`<path d="M6 5v20M6 10h6M6 17h6M6 24h6" stroke="${K}" stroke-width="1.4" fill="none"/><rect x="13" y="7" width="15" height="6" fill="#fbe3a0" stroke="${YD}"/><rect x="13" y="14" width="15" height="6" fill="#a9c8ec" stroke="${B}"/><rect x="13" y="21" width="15" height="6" fill="#fbe3a0" stroke="${YD}"/>`),
-  pmTab: svg(`<rect x="4" y="3" width="24" height="26" fill="#fff" stroke="${GD}"/><path d="M8 9h16M8 15h16M8 21h10" stroke="${B}" stroke-width="2"/>`),
-  part: svg(box(12, 28, 12, 10, 9, Y, YD, YL)),
-  origin: svg(`<path d="M16 16V4M16 16l11 6M16 16L5 22" stroke="#2050c0" stroke-width="2"/><circle cx="16" cy="16" r="2.5" fill="#fff" stroke="${K}"/>`),
-  stdPlane: svg(`<polygon points="3,22 19,27 29,12 13,7" fill="#a9c8ec" stroke="${B}" stroke-width="1.3"/>`),
-  materialI: svg(`<rect x="4" y="10" width="24" height="14" fill="#c9d3df" stroke="${GD}"/><path d="M4 10l5-5h24l-5 5M28 24l5-5V5" fill="#e9eef5" stroke="${GD}"/><path d="M7 14l6 6M12 13l9 9" stroke="#fff" stroke-width="1.4"/>`),
-  history: svg(`<circle cx="16" cy="16" r="12" fill="#fff" stroke="${K}" stroke-width="1.6"/><path d="M16 8v8l6 4" fill="none" stroke="${K}" stroke-width="2"/>`),
-  annotations: svg(`<rect x="4" y="6" width="24" height="18" fill="#fffbe6" stroke="${YD}"/><text x="8" y="21" font-size="13" font-family="Arial" font-weight="bold" fill="${K}">A</text>`),
-  bodiesI: svg(`<path d="M6 5v20M6 11h6M6 20h6" stroke="${K}" fill="none"/>` + box(17, 28, 9, 8, 6)),
-  sensors: svg(`<circle cx="16" cy="16" r="11" fill="#fff" stroke="${K}"/><path d="M16 16l6-6" stroke="${R}" stroke-width="2"/><circle cx="16" cy="16" r="2" fill="${K}"/>`),
-  error: svg(`<circle cx="16" cy="16" r="13" fill="#d22"/><path d="M10 10l12 12M22 10L10 22" stroke="#fff" stroke-width="3.5"/>`),
-  warning: svg(`<path d="M16 3l14 25H2z" fill="#fc3" stroke="#a70"/><path d="M16 11v9" stroke="${K}" stroke-width="3"/><circle cx="16" cy="24" r="1.8" fill="${K}"/>`),
-  chevron: svg(`<path d="M10 12l6 7 6-7" fill="none" stroke="${K}" stroke-width="2.4"/>`),
-  reverse: svg(`<path d="M8 4v20" stroke="${K}" stroke-width="2"/><path d="M3 20l5 7 5-7z" fill="${K}"/><path d="M22 28V8" stroke="${GR}" stroke-width="2"/><path d="M17 12l5-7 5 7z" fill="${GR}"/>`),
-  pin: svg(`<path d="M12 4h8l-1 10 4 4H9l4-4z" fill="#ddd" stroke="${K}"/><path d="M16 18v11" stroke="${K}" stroke-width="2"/>`),
-  menu: svg(`<path d="M5 9h22M5 16h22M5 23h22" stroke="${K}" stroke-width="2.6"/>`),
-  lang: svg(`<circle cx="16" cy="16" r="12" fill="#fff" stroke="${K}" stroke-width="1.6"/><path d="M4 16h24M16 4c-6 7-6 17 0 24M16 4c6 7 6 17 0 24" fill="none" stroke="${K}" stroke-width="1.3"/>`),
-  files: svg(`<path d="M5 6h9l2 3h11v17H5z" fill="#f6d36b" stroke="${YD}"/>`),
-  export: svg(`<path d="M7 3h12l6 6v20H7z" fill="#fff" stroke="${GD}"/><path d="M19 3v6h6" fill="none" stroke="${GD}"/><text x="9.5" y="22" font-size="7.5" font-family="Arial" font-weight="bold" fill="${R}">DXF</text><path d="M24 14v12M19 21l5 6 5-6" fill="none" stroke="${GR}" stroke-width="2.4"/>`),
-  front: svg(`<rect x="7" y="7" width="18" height="18" fill="#7ea6e0" stroke="#43618e" stroke-width="1.5"/>`),
+  // ---------- פיצ'רים ----------
+  extrude: svg(`<path d="M5 25l11 5 11-5-11-5z" fill="url(#gBlL)" stroke="${BL}" stroke-width="1.2" stroke-dasharray="2.2 1.8" stroke-linejoin="round"/>` + box(16, 26, 10, 9, 10) + arrow(16, 13, 16, 2.5)),
+  cut: svg(box(16, 29, 11, 12, 11, 'sl') + `<path d="M10.3 14.3l5.7 2.9 5.7-2.9-5.7-2.9z" fill="#475569" stroke="#334155" stroke-width="1" stroke-linejoin="round"/><path d="M10.3 14.3v4l5.7 2.9v-4z" fill="#334155"/>` + arrow(16, 2, 16, 12.5, 'url(#gRd)')),
+  revolve: svg(cyl(16, 10, 24, 11, 4.2) + `<path d="M16 2.5v27" stroke="${INK}" stroke-width="1.2" stroke-dasharray="4 2 1 2" stroke-linecap="round"/><path d="M24.5 16.5a9 3.4 0 1 1-8 3.3" fill="none" stroke="#16a34a" stroke-width="2.3" stroke-linecap="round"/><path d="M16.5 19.8l3.8-2.6.6 4.4z" fill="#16a34a" stroke="#16a34a" stroke-linejoin="round"/>`),
+  revcut: svg(cyl(16, 10, 24, 11, 4.2, 'sl') + `<rect x="10" y="13" width="12" height="7" rx="1.5" fill="#475569"/><path d="M16 2.5v27" stroke="${INK}" stroke-width="1.2" stroke-dasharray="4 2 1 2" stroke-linecap="round"/><path d="M10 13h12" stroke="#ef4444" stroke-width="1.6" stroke-linecap="round"/>`),
+  fillet: svg(`<path d="M4 28V12.5h9.5A12.5 12.5 0 0 1 26 25v3z" fill="url(#gAm)" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round"/><path d="M13.5 12.5A12.5 12.5 0 0 1 26 25" fill="none" stroke="url(#gRd)" stroke-width="3" stroke-linecap="round"/><path d="M13.5 25l6.2-6.2" stroke="${INK}" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 1.6"/><circle cx="13.5" cy="25" r="1.6" fill="${INK}"/>`),
+  chamfer: svg(`<path d="M4 28V12.5h10l12 12V28z" fill="url(#gAm)" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 12.5l12 12" stroke="url(#gRd)" stroke-width="3" stroke-linecap="round"/><path d="M6 14.5h6" stroke="#fff" stroke-opacity=".7" stroke-linecap="round"/>`),
+  lpattern: svg(box(8, 29, 6, 6, 5) + box(16.5, 24.7, 6, 6, 5, 'sl') + box(25, 20.4, 6, 6, 5, 'sl') + arrow(3.5, 10.5, 27, 0.8, 'url(#gGr)', 2.2)),
+  cpattern: svg(`<circle cx="16" cy="16" r="10" fill="none" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="2.5 2.2"/><circle cx="16" cy="5.8" r="4" fill="url(#gAm)" stroke="#b45309" stroke-width="1.1"/><circle cx="26.2" cy="16" r="4" fill="url(#gSl)" stroke="#475569" stroke-width="1.1"/><circle cx="16" cy="26.2" r="4" fill="url(#gSl)" stroke="#475569" stroke-width="1.1"/><circle cx="5.8" cy="16" r="4" fill="url(#gSl)" stroke="#475569" stroke-width="1.1"/><circle cx="16" cy="16" r="2.2" fill="${INK}"/>`),
+  mirror: svg(`<path d="M16 2.5v27" stroke="${BL}" stroke-width="1.8" stroke-dasharray="3.5 2.2" stroke-linecap="round"/><path d="M3.5 24.5l9.5-3.2V8.5L3.5 11.7z" fill="url(#gAm)" stroke="#b45309" stroke-width="1.2" stroke-linejoin="round"/><path d="M28.5 24.5L19 21.3V8.5l9.5 3.2z" fill="url(#gSl)" stroke="#475569" stroke-width="1.2" stroke-linejoin="round"/><path d="M11 12.5c2-1.5 8-1.5 10 0" fill="none" stroke="#16a34a" stroke-width="1.6" stroke-linecap="round"/>`),
+  plane: svg(`<path d="M3 22.5l15.5 5.5L29 13 13.5 7.5z" fill="url(#gPl)" stroke="${BL}" stroke-width="1.4" stroke-linejoin="round"/><path d="M16 18V4" stroke="#16a34a" stroke-width="2.3" stroke-linecap="round"/><path d="M12.6 7.6L16 2.6l3.4 5z" fill="#16a34a" stroke="#16a34a" stroke-linejoin="round"/>`),
+  refGeom: svg(`<path d="M3 22.5l15.5 5.5L29 13 13.5 7.5z" fill="url(#gPl)" stroke="${BL}" stroke-width="1.4" stroke-linejoin="round"/><path d="M7 3.5l18 25" stroke="${INK}" stroke-width="1.4" stroke-dasharray="4 2 1 2" stroke-linecap="round"/>`),
+  // ---------- סקיצה ----------
+  sketch: svg(`<rect x="3" y="8" width="18" height="16" rx="3" fill="url(#gBlL)" stroke="${BL}" stroke-width="2"/><circle cx="12" cy="16" r="3.6" fill="#fff" stroke="${BL}" stroke-width="1.8"/>` + pencil(24, 18)),
+  exitSketch: svg(`<rect x="3" y="7" width="16" height="14" rx="3" fill="url(#gBlL)" stroke="${BL}" stroke-width="2"/><circle cx="21" cy="22" r="8" fill="url(#gGr)"/><path d="M17 22h7M21.5 18.8l3.2 3.2-3.2 3.2" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`),
+  smartDim: svg(`<path d="M4 26h24" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M4 21.5v9M28 21.5v9" stroke="${INK}" stroke-width="1.4" stroke-linecap="round"/><path d="M4 26l4.2-2.6v5.2zM28 26l-4.2-2.6v5.2z" fill="${INK}" stroke="${INK}" stroke-linejoin="round" stroke-width=".8"/><rect x="9.5" y="15" width="13" height="7.5" rx="3.75" fill="url(#gBl)"/><text x="16" y="21" font-size="6.4" font-family="-apple-system,Arial" font-weight="700" fill="#fff" text-anchor="middle">25</text>` + pencil(22, 9)),
+  line: svg(stroke('M6 26L26 6') + dot(6, 26) + dot(26, 6)),
+  centerline: svg(stroke('M6 26L26 6', 2.4, 'url(#gBl)', 'stroke-dasharray="6 3 1.5 3"')),
+  rect: svg(`<rect x="5" y="8" width="22" height="16" rx="1.5" fill="url(#gBlL)" fill-opacity=".55" stroke="url(#gBl)" stroke-width="2.6"/>` + dot(5, 24) + dot(27, 8)),
+  crect: svg(`<rect x="5" y="8" width="22" height="16" rx="1.5" fill="url(#gBlL)" fill-opacity=".55" stroke="url(#gBl)" stroke-width="2.6"/><path d="M5 8l22 16M27 8L5 24" stroke="${BL}" stroke-width="1.1" stroke-dasharray="2 2" stroke-linecap="round"/>` + dot(16, 16)),
+  circle: svg(`<circle cx="16" cy="16" r="11" fill="url(#gBlL)" fill-opacity=".55" stroke="url(#gBl)" stroke-width="2.6"/><path d="M16 16l7.8-7.8" stroke="${INK}" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 1.6"/>` + dot(16, 16)),
+  carc: svg(stroke('M27 16A11 11 0 0 0 8.2 8.2') + `<path d="M16 16h11M16 16L8.2 8.2" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="2 1.6" stroke-linecap="round"/>` + dot(16, 16) + dot(27, 16, 2) + dot(8.2, 8.2, 2)),
+  arc3: svg(stroke('M4 24Q16 1 28 24') + dot(4, 24) + dot(28, 24) + dot(16, 12.5)),
+  tarc: svg(stroke('M3 26h12') + stroke('M15 26a10 10 0 0 0 10-11') + dot(15, 26) + dot(25, 15, 2)),
+  slot: svg(`<path d="M10 9h12a7 7 0 0 1 0 14H10a7 7 0 0 1 0-14z" fill="url(#gBlL)" fill-opacity=".55" stroke="url(#gBl)" stroke-width="2.6"/><path d="M10 16h12" stroke="${BL}" stroke-width="1.2" stroke-dasharray="2 2" stroke-linecap="round"/>` + dot(10, 16, 1.9) + dot(22, 16, 1.9)),
+  polygon: svg(`<circle cx="16" cy="16" r="12" fill="none" stroke="#94a3b8" stroke-width="1" stroke-dasharray="2 2"/><polygon points="16,4 26.4,10 26.4,22 16,28 5.6,22 5.6,10" fill="url(#gBlL)" fill-opacity=".55" stroke="url(#gBl)" stroke-width="2.4" stroke-linejoin="round"/>`),
+  point: svg(`<circle cx="16" cy="16" r="9" fill="url(#gBlL)" fill-opacity=".5"/><circle cx="16" cy="16" r="4" fill="url(#gBl)" stroke="#fff" stroke-width="1.4"/>`),
+  skfillet: svg(stroke('M6 4v12a12 12 0 0 0 12 12h10') + `<path d="M6 16v12h12" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="2 2" stroke-linecap="round"/>` + dot(6, 16, 2) + dot(18, 28, 2)),
+  trim: svg(stroke('M4 16h17') + stroke('M16 4v24') + `<path d="M22 16h6" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="1.5 2.5"/><g transform="translate(23.5 23.5) rotate(-20)"><circle cx="-3" cy="3" r="2.4" fill="none" stroke="${INK}" stroke-width="1.4"/><circle cx="3" cy="3" r="2.4" fill="none" stroke="${INK}" stroke-width="1.4"/><path d="M-1.6 1.2L4 -6M1.6 1.2L-4 -6" stroke="${INK}" stroke-width="1.4" stroke-linecap="round"/></g>`),
+  construction: svg(stroke('M5 27L27 5', 2.4, 'url(#gBl)', 'stroke-dasharray="5 3"') + `<rect x="10.5" y="11.5" width="11" height="9" rx="2.5" fill="#fff" stroke="${INK}" stroke-width="1.4"/><path d="M13 16h6" stroke="${INK}" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="1.6 1.4"/>`),
+  addRel: svg(`<rect x="3" y="3" width="13" height="13" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><path d="M6.5 9.5h6" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/><rect x="16" y="16" width="13" height="13" rx="4" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/><path d="M19.5 25.5l6-6M19.5 21.5l2-2" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M12 25H8v-4" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`),
+  // ---------- הערכה ----------
+  measure: svg(`<g transform="rotate(-30 16 16)"><rect x="1.5" y="11" width="29" height="10" rx="2.5" fill="url(#gAm)" stroke="#b45309" stroke-width="1.1"/><path d="M6 11v4M10 11v3M14 11v4M18 11v3M22 11v4M26 11v3" stroke="#78350f" stroke-width="1.2" stroke-linecap="round"/></g>`),
+  mass: svg(`<path d="M6.5 28l3.2-14.5h12.6L25.5 28z" fill="url(#gSl)" stroke="#475569" stroke-width="1.2" stroke-linejoin="round"/><circle cx="16" cy="9" r="4" fill="none" stroke="#475569" stroke-width="2.2"/><text x="16" y="24.5" font-size="7.5" font-family="-apple-system,Arial" font-weight="800" fill="${INK}" text-anchor="middle">kg</text>`),
+  section: svg(box(16, 29, 11, 12, 11, 'sl') + `<path d="M8 25.5l13-6.5V6.5L8 13z" fill="url(#gRd)" fill-opacity=".7" stroke="#dc2626" stroke-width="1.2" stroke-linejoin="round"/>`),
+  // ---------- סרגל עליון ----------
+  new: svg(`<path d="M8 3h11l6 6v18a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="url(#gSlT)" stroke="#64748b" stroke-width="1.3"/><path d="M19 3v6h6" fill="none" stroke="#64748b" stroke-width="1.3" stroke-linejoin="round"/><circle cx="23" cy="23" r="6.5" fill="url(#gGr)"/><path d="M23 20v6M20 23h6" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`),
+  open: svg(`<path d="M3 9a2 2 0 0 1 2-2h7l2.5 2.5H27a2 2 0 0 1 2 2V25a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="url(#gAmS)"/><path d="M3.5 27l3.8-11a2 2 0 0 1 1.9-1.4H30l-3.8 11a2 2 0 0 1-1.9 1.4z" fill="url(#gAm)" stroke="#b45309" stroke-width="1" stroke-linejoin="round"/>`),
+  save: svg(`<rect x="4" y="4" width="24" height="24" rx="4" fill="url(#gBl)"/><rect x="9" y="4" width="13" height="8" rx="1.5" fill="#dbeafe"/><rect x="8" y="17" width="16" height="11" rx="2" fill="#fff"/><path d="M11 21h10M11 24h7" stroke="#93c5fd" stroke-width="1.4" stroke-linecap="round"/>`),
+  undo: svg(stroke('M10 12h10a7 7 0 0 1 0 14h-6', 2.6, INK) + `<path d="M4.5 12l6.5-6v12z" fill="${INK}" stroke="${INK}" stroke-linejoin="round"/>`),
+  redo: svg(stroke('M22 12H12a7 7 0 0 0 0 14h6', 2.6, INK) + `<path d="M27.5 12L21 6v12z" fill="${INK}" stroke="${INK}" stroke-linejoin="round"/>`),
+  rebuild: svg(`<rect x="10" y="2" width="12" height="28" rx="6" fill="${INK}"/><circle cx="16" cy="8.5" r="3.2" fill="#f87171"/><circle cx="16" cy="16" r="3.2" fill="#fbbf24"/><circle cx="16" cy="23.5" r="3.2" fill="#4ade80"/>`),
+  options: svg(`<path d="M16 3l2.2 3.3 3.9-.9.9 3.9 3.3 2.2-2 3.5 2 3.5-3.3 2.2-.9 3.9-3.9-.9L16 29l-2.2-3.3-3.9.9-.9-3.9-3.3-2.2 2-3.5-2-3.5 3.3-2.2.9-3.9 3.9.9z" fill="url(#gSl)" stroke="#475569" stroke-width="1.3" stroke-linejoin="round"/><circle cx="16" cy="16" r="4.2" fill="#fff" stroke="#475569" stroke-width="1.6"/>`),
+  help: svg(circleBadge('url(#gBl)', `<text x="16" y="22.5" font-size="17" font-family="-apple-system,Arial" font-weight="800" fill="#fff" text-anchor="middle">?</text>`)),
+  ok: svg(`<path d="M6 16.5l6.5 6.5L26 9" fill="none" stroke="#16a34a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`),
+  cancel: svg(`<path d="M8 8l16 16M24 8L8 24" stroke="#ef4444" stroke-width="4" stroke-linecap="round"/>`),
+  // ---------- תצוגה ----------
+  zoomFit: svg(`<circle cx="13.5" cy="13.5" r="9" fill="url(#gBlL)" stroke="${INK}" stroke-width="2.2"/><path d="M20.5 20.5l7.5 7.5" stroke="${INK}" stroke-width="3.4" stroke-linecap="round"/><rect x="9" y="9" width="9" height="9" rx="1.6" fill="none" stroke="${BL}" stroke-width="1.8"/>`),
+  prevView: svg(`<circle cx="13.5" cy="13.5" r="9" fill="url(#gBlL)" stroke="${INK}" stroke-width="2.2"/><path d="M20.5 20.5l7.5 7.5" stroke="${INK}" stroke-width="3.4" stroke-linecap="round"/><path d="M15.5 9.5l-4.5 4 4.5 4" fill="none" stroke="${BL}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`),
+  viewOrient: svg(`<polygon points="16,3.5 28,9.7 16,16 4,9.7" fill="url(#gBlL)" stroke="#1e40af" stroke-width="1.2" stroke-linejoin="round"/><polygon points="4,9.7 16,16 16,29 4,22.5" fill="url(#gBl)" stroke="#1e40af" stroke-width="1.2" stroke-linejoin="round"/><polygon points="16,16 28,9.7 28,22.5 16,29" fill="#bfdbfe" stroke="#1e40af" stroke-width="1.2" stroke-linejoin="round"/>`),
+  displayStyle: svg(box(16, 28, 12, 12, 12)),
+  hideShow: svg(`<path d="M2.5 16S7.5 7.5 16 7.5 29.5 16 29.5 16 24.5 24.5 16 24.5 2.5 16 2.5 16z" fill="#fff" stroke="${INK}" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="16" r="5.5" fill="url(#gBl)"/><circle cx="16" cy="16" r="2.2" fill="${INK}"/><circle cx="17.6" cy="14.4" r="1.1" fill="#fff"/>`),
+  appearance: svg(`<path d="M16 3C8.8 3 3 8.6 3 15.5 3 22 8 26 13.5 26c2.2 0 2.6-1.5 2-2.8-.8-1.8.3-3.7 2.4-3.7H22c4 0 7-3 7-6.6C29 7.6 23.2 3 16 3z" fill="url(#gSlT)" stroke="#64748b" stroke-width="1.3"/><circle cx="9.5" cy="14" r="2.6" fill="#ef4444"/><circle cx="13" cy="8.5" r="2.6" fill="#f59e0b"/><circle cx="19.5" cy="8" r="2.6" fill="#22c55e"/><circle cx="24" cy="13" r="2.6" fill="${BL}"/>`),
+  normalTo: svg(`<rect x="5" y="5" width="22" height="22" rx="5" fill="url(#gBlL)" stroke="${BL}" stroke-width="1.8"/><circle cx="16" cy="16" r="6.5" fill="none" stroke="#16a34a" stroke-width="1.6" stroke-dasharray="2 1.8"/><circle cx="16" cy="16" r="3" fill="url(#gGr)"/>`),
+  // ---------- עץ ופאנלים ----------
+  tree: svg(`<path d="M7 5v20M7 10h5M7 17.5h5M7 25h5" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" fill="none"/><rect x="13" y="6.5" width="15" height="7" rx="2.2" fill="url(#gAm)"/><rect x="13" y="14" width="15" height="7" rx="2.2" fill="url(#gBl)"/><rect x="13" y="21.5" width="15" height="7" rx="2.2" fill="url(#gSl)"/>`),
+  pmTab: svg(`<rect x="5" y="3" width="22" height="26" rx="4" fill="#fff" stroke="#64748b" stroke-width="1.4"/><path d="M10 10h12M10 16h12M10 22h7" stroke="url(#gBl)" stroke-width="2.4" stroke-linecap="round"/>`),
+  part: svg(box(16, 28, 12, 10, 12)),
+  origin: svg(`<path d="M16 16V4M16 16l11 6M16 16L5 22" stroke="${BL}" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="16" r="3" fill="#fff" stroke="${INK}" stroke-width="1.4"/>`),
+  stdPlane: svg(`<path d="M3 21.5l15.5 5.5L29 13 13.5 7.5z" fill="url(#gPl)" stroke="${BL}" stroke-width="1.5" stroke-linejoin="round"/>`),
+  materialI: svg(`<path d="M4 12l5-5h19l-5 5z" fill="url(#gSlT)" stroke="#64748b" stroke-width="1.2" stroke-linejoin="round"/><path d="M23 12l5-5v14l-5 5z" fill="url(#gSlS)" stroke="#64748b" stroke-width="1.2" stroke-linejoin="round"/><rect x="4" y="12" width="19" height="14" fill="url(#gSl)" stroke="#64748b" stroke-width="1.2"/><path d="M7 15.5l6 6M11 14.5l8 8" stroke="#fff" stroke-opacity=".8" stroke-width="1.4" stroke-linecap="round"/>`),
+  history: svg(`<circle cx="16" cy="16" r="12" fill="url(#gSlT)" stroke="#64748b" stroke-width="1.6"/><path d="M16 8.5V16l5 3" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`),
+  annotations: svg(`<rect x="4" y="5" width="24" height="20" rx="4" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/><text x="16" y="20.5" font-size="13" font-family="-apple-system,Arial" font-weight="800" fill="${INK}" text-anchor="middle">A</text>`),
+  bodiesI: svg(`<path d="M5 5v18M5 11h5M5 20h5" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round" fill="none"/>` + box(19, 28, 9, 8, 8)),
+  sensors: svg(`<circle cx="16" cy="16" r="11.5" fill="url(#gSlT)" stroke="#64748b" stroke-width="1.4"/><path d="M16 16l6-6" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="16" r="2.2" fill="${INK}"/>`),
+  error: svg(circleBadge('url(#gRd)', `<path d="M11 11l10 10M21 11L11 21" stroke="#fff" stroke-width="3" stroke-linecap="round"/>`)),
+  warning: svg(`<path d="M16 3.5L29.5 27h-27z" fill="url(#gAm)" stroke="#b45309" stroke-width="1.3" stroke-linejoin="round"/><path d="M16 12v7" stroke="${INK}" stroke-width="3" stroke-linecap="round"/><circle cx="16" cy="23" r="1.8" fill="${INK}"/>`),
+  chevron: svg(`<path d="M10 12l6 7 6-7" fill="none" stroke="${INK}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`),
+  reverse: svg(arrow(10, 26, 10, 4, INK, 2.4) + arrow(22, 6, 22, 28, '#16a34a', 2.4)),
+  pin: svg(`<path d="M12 3.5h8l-1.2 10 4.2 4.5H9l4.2-4.5z" fill="url(#gSlT)" stroke="#475569" stroke-width="1.3" stroke-linejoin="round"/><path d="M16 18v10.5" stroke="#475569" stroke-width="2.2" stroke-linecap="round"/>`),
+  menu: svg(`<path d="M6 9h20M6 16h20M6 23h20" stroke="${INK}" stroke-width="2.6" stroke-linecap="round"/>`),
+  lang: svg(`<circle cx="16" cy="16" r="12" fill="url(#gBlL)" stroke="${INK}" stroke-width="1.6"/><path d="M4 16h24M16 4c-6 7-6 17 0 24M16 4c6 7 6 17 0 24" fill="none" stroke="${INK}" stroke-width="1.3"/>`),
+  files: svg(`<path d="M3 8a2 2 0 0 1 2-2h7l2.5 2.5H27a2 2 0 0 1 2 2V25a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="url(#gAm)" stroke="#b45309" stroke-width="1.1"/>`),
+  export: svg(`<path d="M7 3h11l6 6v18a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="url(#gSlT)" stroke="#64748b" stroke-width="1.3"/><path d="M18 3v6h6" fill="none" stroke="#64748b" stroke-width="1.3" stroke-linejoin="round"/><rect x="2" y="14" width="15" height="8" rx="2.5" fill="url(#gRd)"/><text x="9.5" y="20.2" font-size="5.6" font-family="-apple-system,Arial" font-weight="800" fill="#fff" text-anchor="middle">DXF</text><circle cx="24" cy="24" r="6.5" fill="url(#gGr)"/><path d="M24 20.5v6.5M21 24.3l3 3 3-3" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`),
+  front: svg(`<rect x="6" y="6" width="20" height="20" rx="4" fill="url(#gBl)"/>`),
 };
 
-// אייקוני תפריט מבטים
-const v = (fill) => svg(`<polygon points="16,4 28,10 16,16 4,10" fill="${fill[0]}" stroke="#43618e"/><polygon points="4,10 16,16 16,29 4,23" fill="${fill[1]}" stroke="#43618e"/><polygon points="16,16 28,10 28,23 16,29" fill="${fill[2]}" stroke="#43618e"/>`);
-const T = '#7ea6e0', W = '#fff';
+// אייקוני מבטים וסגנונות תצוגה
+const cube = (t, l, r) => svg(`<polygon points="16,3.5 28,9.7 16,16 4,9.7" fill="${t}" stroke="#1e40af" stroke-width="1.2" stroke-linejoin="round"/><polygon points="4,9.7 16,16 16,29 4,22.5" fill="${l}" stroke="#1e40af" stroke-width="1.2" stroke-linejoin="round"/><polygon points="16,16 28,9.7 28,22.5 16,29" fill="${r}" stroke="#1e40af" stroke-width="1.2" stroke-linejoin="round"/>`);
+const A = 'url(#gBl)', W = '#f1f5f9';
 Object.assign(ICONS, {
-  v_front: v([W, T, W]), v_back: v([W, W, W]), v_left: v([W, T, W]), v_right: v([W, W, T]), v_top: v([T, W, W]), v_bottom: v([W, W, W]),
-  v_iso: v([T, T, T]), v_dimetric: v([T, T, W]), v_trimetric: v([T, W, T]), normalTo: svg(`<rect x="6" y="6" width="20" height="20" fill="#7ea6e0" stroke="#43618e"/><path d="M16 16v-14" stroke="${GR}" stroke-width="2"/><circle cx="16" cy="16" r="2.5" fill="${GR}"/>`),
-  d_shadedEdges: svg(box(14, 27, 12, 12, 10, Y, K, YL)), d_shaded: svg(box(14, 27, 12, 12, 10, Y, Y, YL)), d_hlr: svg(box(14, 27, 12, 12, 10, W, K, W)),
-  d_hlv: svg(box(14, 27, 12, 12, 10, W, K, W) + `<path d="M4 22l10 5M14 15v12" stroke="#888" stroke-dasharray="2 2"/>`), d_wire: svg(box(14, 27, 12, 12, 10, 'none', K, 'none')),
+  v_front: cube(W, A, W), v_back: cube(W, W, W), v_left: cube(W, A, W), v_right: cube(W, W, A), v_top: cube(A, W, W), v_bottom: cube(W, W, W),
+  v_iso: cube('url(#gBlL)', A, '#93c5fd'), v_dimetric: cube('url(#gBlL)', A, W), v_trimetric: cube('url(#gBlL)', W, A),
+  d_shadedEdges: svg(box(16, 28, 12, 12, 12)), d_shaded: svg(box(16, 28, 12, 12, 12, 'am', { sw: 0 })),
+  d_hlr: svg(box(16, 28, 12, 12, 12, 'wire').replace(/fill="none"/g, 'fill="#fff"')),
+  d_hlv: svg(box(16, 28, 12, 12, 12, 'wire').replace(/fill="none"/g, 'fill="#fff"') + `<path d="M4 22l12 6M16 16v12" stroke="#94a3b8" stroke-width="1.1" stroke-dasharray="2 2"/>`),
+  d_wire: svg(box(16, 28, 12, 12, 12, 'wire')),
 });
 
+// הגדרות ההדרגות פעם אחת בראש המסמך (כדי שיעבדו גם כשאייקון ראשון מוסתר)
+export function installIconDefs() {
+  if (document.getElementById('icon-defs')) return;
+  const d = document.createElement('div'); d.id = 'icon-defs';
+  d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+  d.innerHTML = `<svg width="0" height="0">${DEFS}</svg>`;
+  document.body.prepend(d);
+}
 export function icon(name, cls = '') {
   return `<span class="ic ${cls}">${ICONS[name] || ICONS.part}</span>`;
 }
