@@ -284,7 +284,8 @@ export class View {
       if (moved > thr) {
         clearTimeout(this.lpTimer);
         if (p.right) { this.mode = 'rotate'; this.rotate(ev.sx - p.sx, ev.sy - p.sy); return; }
-        const handled = (p.type !== 'touch' || this.fingerDraws) ? this.emit('dragstart', this.downEv) : false;
+        const grabbed = this.emit('grab', this.downEv);
+        const handled = grabbed || ((p.type !== 'touch' || this.fingerDraws) ? this.emit('dragstart', this.downEv) : false);
         if (handled) { this.mode = 'drag'; this.emit('drag', ev); }
         else { this.mode = 'rotate'; this.rotate(ev.sx - p.sx, ev.sy - p.sy); }
       }

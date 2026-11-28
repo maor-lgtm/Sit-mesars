@@ -608,6 +608,65 @@ class App {
     }
     this.view.setBody(body);
     if (tmp) tmp.delete();
+    if (this.section && this.pm && this.pm.isSection) this.drawSectionPreview();
+  }
+  // ---------- תצוגה מקדימה של מישור החתך + חץ גרירה (כמו בסולידוורקס) ----------
+  sectionGeom() {
+    const s = this.section; if (!s || !this.res || this.res.body.isEmpty()) return null;
+    const f = s.frame; const n = f.n;
+    const bb = this.res.body.boundingBox();
+    const c = [0, 1, 2].map((i) => (bb.min[i] + bb.max[i]) / 2);
+    const size = Math.max(...[0, 1, 2].map((i) => bb.max[i] - bb.min[i]));
+    const O = v3.add(f.o, v3.mul(n, s.offset || 0));
+    const cp = v3.sub(c, v3.mul(n, v3.dot(v3.sub(c, O), n)));
+    const nd = s.flip ? v3.mul(n, -1) : n;
+    const L = size * 0.45;
+    return { f, n, nd, cp, half: size * 0.65, L, tip: v3.add(cp, v3.mul(nd, L)) };
+  }
+  drawSectionPreview() {
+    const v = this.view; const g = this.sectionGeom();
+    v.clear('preview');
+    v.beginLabels('sec:');
+    if (!g) { v.endLabels('sec:'); return; }
+    const { f, cp, half, nd, tip } = g;
+    const C = (a, b) => v3.add(cp, v3.add(v3.mul(f.u, a), v3.mul(f.v, b)));
+    const q = [C(-half, -half), C(half, -half), C(half, half), C(-half, half)];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3]]), 3));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+    mesh.renderOrder = 3; v.groups.preview.add(mesh);
+    v.groups.preview.add(v.segs([...q[0], ...q[1], ...q[1], ...q[2], ...q[2], ...q[3], ...q[3], ...q[0]], 0x2563eb, 2, { transparent: true, opacity: 0.9 }));
+    // חץ
+    v.groups.preview.add(v.segs([...cp, ...tip], 0xf97316, 3.5, { depthTest: false, order: 8 }));
+    const headLen = g.L * 0.22;
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(headLen * 0.38, headLen, 24), new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4, depthTest: false }));
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...nd));
+    cone.position.set(...v3.add(tip, v3.mul(nd, headLen / 2)));
+    cone.renderOrder = 9; v.groups.preview.add(cone);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(headLen * 0.28, 20, 14), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, depthTest: false }));
+    ball.position.set(...cp); ball.renderOrder = 9; v.groups.preview.add(ball);
+    v.label('sec:lbl', fmt(this.section.offset || 0, 2) + ' mm', cp, 'lbl mlbl');
+    v.endLabels('sec:');
+    v.render();
+  }
+  sectionGrab(ev) {
+    if (!this.section || !this.pm || !this.pm.isSection) return false;
+    const g = this.sectionGeom(); if (!g) return false;
+    const a = this.view.project(g.cp), b = this.view.project(v3.add(g.tip, v3.mul(g.nd, g.L * 0.22)));
+    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+    let t = ((ev.sx - a[0]) * dx + (ev.sy - a[1]) * dy) / L2; t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(ev.sx - a[0] - t * dx, ev.sy - a[1] - t * dy);
+    if (d > (ev.type === 'touch' ? 34 : 24)) return false;
+    this.secDrag = { sx: ev.sx, sy: ev.sy, off0: this.section.offset || 0, dx, dy, L2, L: g.L, sign: this.section.flip ? -1 : 1 };
+    return true;
+  }
+  sectionDrag(ev) {
+    const d = this.secDrag; if (!d) return;
+    const t = ((ev.sx - d.sx) * d.dx + (ev.sy - d.sy) * d.dy) / d.L2;
+    this.section.offset = Math.round((d.off0 + d.sign * t * d.L) * 10) / 10;
+    const n = $('#pm .secnum input'); if (n) n.value = fmt(this.section.offset);
+    const r = $('#pm input[type=range]'); if (r) r.value = this.section.offset;
+    if (!this._secRaf) this._secRaf = requestAnimationFrame(() => { this._secRaf = null; this.showBody(); });
   }
   refresh() {
     this.renderTree();
@@ -933,10 +992,11 @@ class App {
     v.handlers.tap = (ev) => { this.closePopups(); if (this.skm) return this.skm.onTap(ev); if (this.measure) return this.measureTap(ev); this.partTap(ev); };
     v.handlers.hover = (ev) => { if (this.skm) return this.skm.onHover(ev); this.partHover(ev); };
     v.handlers.leave = () => { if (this.skm) this.skm.onHover(null); else if (this.hover) { this.hover = null; this.refreshScene(); } };
+    v.handlers.grab = (ev) => this.sectionGrab(ev);
     v.handlers.dragstart = (ev) => (this.skm ? this.skm.onDragStart(ev) : false);
-    v.handlers.drag = (ev) => this.skm && this.skm.onDrag(ev);
-    v.handlers.dragend = (ev) => this.skm && this.skm.onDragEnd(ev);
-    v.handlers.dragcancel = (ev) => this.skm && this.skm.onDragEnd(ev, true);
+    v.handlers.drag = (ev) => { if (this.secDrag) return this.sectionDrag(ev); return this.skm && this.skm.onDrag(ev); };
+    v.handlers.dragend = (ev) => { if (this.secDrag) { this.secDrag = null; this.showBody(); return; } return this.skm && this.skm.onDragEnd(ev); };
+    v.handlers.dragcancel = (ev) => { if (this.secDrag) { this.secDrag = null; return; } return this.skm && this.skm.onDragEnd(ev, true); };
     v.handlers.context = (ev) => { if (this.skm) return this.skm.onContext(ev); this.partContext(ev); };
   }
   pickAt(ev, accepts) {
@@ -1720,7 +1780,8 @@ class App {
       return h('div', { cls: 'prow' }, r);
     };
     this.openPM({
-      title: t('section'), icon: 'section', boxes: [plBox], flyout: true,
+      title: t('section'), icon: 'section', boxes: [plBox], flyout: true, isSection: true,
+      msg: getLang() === 'he' ? 'גרור את החץ הכתום כדי להזיז את מישור החתך' : 'Drag the orange arrow to move the section plane',
       render: () => [this.group(t('sectionPlane'), this.selBox(plBox),
         h('div', { cls: 'prow axbtns' }, ...['front', 'top', 'right'].map((w) => h('button', { cls: 'btn sm' + (s.which === w ? ' on' : ''), onclick: () => { s.which = w; s.frame = STD[w]; plBox.items = [{ kind: 'std', which: w }]; this.renderPM(); this.showBody(); } }, t('v_' + w)))),
         h('div', { cls: 'secnum' }, this.num(t('offset'), s.offset, (v) => { s.offset = v; this.showBody(); }, {})), slider(),
@@ -1728,6 +1789,7 @@ class App {
       preview: () => this.showBody(),
       onOk: () => { this.showBody(); },
       onCancel: () => { this.section = old; },
+      onClose: () => { this.view.beginLabels('sec:'); this.view.endLabels('sec:'); },
     });
     this.showBody();
   }
