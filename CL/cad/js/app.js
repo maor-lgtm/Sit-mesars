@@ -10,6 +10,7 @@ import { toSWMacro, edgePoint } from './swmacro.js';
 import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE } from './export.js';
 
 import { $, h, evalNum } from './util.js';
+import { VERSION } from './version.js';
 const fmt = (x, d = 2) => { const v = Math.abs(x) < 1e-9 ? 0 : x; return (+v.toFixed(d)).toString(); };
 
 const FEAT_ICON = { sketch: 'sketch', extrude: 'extrude', cut: 'cut', revolve: 'revolve', revcut: 'revcut', fillet: 'fillet', chamfer: 'chamfer', lpattern: 'lpattern', cpattern: 'cpattern', mirror: 'mirror', plane: 'plane' };
@@ -35,6 +36,26 @@ class App {
     await initKernel();
     this.loadInitial();
     $('#splash').classList.add('gone');
+    this.checkUpdate();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.checkUpdate(); });
+  }
+
+  // ================= עדכון גרסה אוטומטי =================
+  async checkUpdate() {
+    try {
+      const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) return;
+      const { v } = await r.json();
+      if (String(v) === String(VERSION)) { sessionStorage.removeItem('padcad.upd'); return; }
+      if (sessionStorage.getItem('padcad.upd') === String(v)) return; // מונע לולאת רענון
+      sessionStorage.setItem('padcad.upd', String(v));
+      if (this.skm) this.exitSketch(true, true);
+      this.saveCur();
+      this.toast('Updating to v' + v + '…', 1500);
+      if (window.caches) { const ks = await caches.keys(); await Promise.all(ks.filter((k) => k.startsWith('padcad')).map((k) => caches.delete(k))); }
+      if (navigator.serviceWorker) { const regs = await navigator.serviceWorker.getRegistrations(); for (const g of regs) await g.update().catch(() => {}); }
+      setTimeout(() => location.reload(), 600);
+    } catch (e) { /* בלי רשת — ממשיכים בגרסה הקיימת */ }
   }
 
   // ================= מעטפת הממשק =================
@@ -661,7 +682,7 @@ class App {
     v.render();
   }
   updateStatus() {
-    $('#sbL').textContent = 'PadCAD 2026';
+    $('#sbL').textContent = 'PadCAD v' + VERSION;
     $('#sbEdit').textContent = this.skm ? t('editing') + ' ' + this.skm.feat.name : t('editingPart');
     $('#sbUnits').textContent = t('mmgs');
     const st = $('#sbState');
