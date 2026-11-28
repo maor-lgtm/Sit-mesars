@@ -1225,17 +1225,18 @@ class App {
   }
   // מקלדת מספרים צפה לשדות מספר (בלי מקלדת המערכת)
   openNumpad(inp, live, set, opts = {}) {
+    // הערך מוחל רק בלחיצה על ✓. סגירה בלי ✓ מחזירה את הערך הקודם
     this.closePopups();
-    let fresh = true;
-    const commit = () => { set(evalNum(inp.value)); };
+    let fresh = true, done = false;
+    const orig = inp.value;
     const press = (k) => {
-      if (k === 'ok') { commit(); this.closePopups(); return; }
-      if (k === 'back') { inp.value = fresh ? '' : inp.value.slice(0, -1); fresh = false; live(evalNum(inp.value)); return; }
+      if (k === 'ok') { done = true; set(evalNum(inp.value)); this.closePopups(); return; }
+      if (k === 'back') { inp.value = fresh ? '' : inp.value.slice(0, -1); fresh = false; return; }
       if (k === 'clr') { inp.value = ''; fresh = false; return; }
-      if (k === 'neg') { inp.value = inp.value.startsWith('-') ? inp.value.slice(1) : '-' + inp.value; fresh = false; live(evalNum(inp.value)); return; }
+      if (k === 'neg') { inp.value = inp.value.startsWith('-') ? inp.value.slice(1) : '-' + inp.value; fresh = false; return; }
       if (fresh) { inp.value = ''; fresh = false; }
       if (k === '.' && (inp.value.includes('.') || opts.int)) return;
-      inp.value += k; live(evalNum(inp.value));
+      inp.value += k;
     };
     const pad = h('div', { cls: 'numpad' });
     for (const k of ['7', '8', '9', 'back', '4', '5', '6', 'clr', '1', '2', '3', 'neg', '0', '.', 'ok']) {
@@ -1247,8 +1248,9 @@ class App {
     const anchor = { getBoundingClientRect: () => ({ left: r.right + 50, right: r.right + 50, top: r.top - 10, bottom: r.top - 10 }) };
     const m = this.popup(anchor, [{ el: pad }], 'numpop');
     inp.classList.add('np-active');
-    const obs = new MutationObserver(() => { if (!m.isConnected) { inp.classList.remove('np-active'); commit(); obs.disconnect(); } });
+    const obs = new MutationObserver(() => { if (!m.isConnected) { inp.classList.remove('np-active'); if (!done) inp.value = orig; obs.disconnect(); } });
     obs.observe(document.body, { childList: true });
+    void live;
   }
   sel_(label, options, value, onChange, ic) {
     const s = h('select', { onchange: (e) => { onChange(e.target.value); this.schedulePreview(); } }, ...options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
