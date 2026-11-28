@@ -342,7 +342,7 @@ export class View {
     return c.toDataURL('image/jpeg', 0.7);
   }
   // צילום מבט לייצוא (רקע לבן, בלי מישורים/סקיצות)
-  capture(q, w, h, box, margin = 1.5, lineK = 1.6) {
+  capture(q, w, h, box, margin = 1.5, lineK = 1.6, extra = []) {
     const save = { w: this.w, h: this.h, q: this.camera.quaternion.clone(), t: this.target.clone(), vh: this.viewH, dist: this.dist, pr: this.renderer.getPixelRatio(), vis: {} };
     for (const g of ['preview', 'planes', 'sketches', 'active', 'hl', 'origin']) { save.vis[g] = this.groups[g].visible; this.groups[g].visible = false; }
     this.renderer.setPixelRatio(1);
@@ -358,6 +358,7 @@ export class View {
     c.getContext('2d').drawImage(this.renderer.domElement, 0, 0, w, h);
     const corners = [];
     for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(this.project([x, y, z]));
+    const pts = extra.map((p) => this.project(p));
     // שחזור
     this.renderer.setClearColor(0xffffff, 0);
     for (const m of this.lineMats) { if (m._lw !== undefined) { m.linewidth = m._lw; delete m._lw; } }
@@ -366,7 +367,7 @@ export class View {
     this.camera.quaternion.copy(save.q); this.target.copy(save.t); this.viewH = save.vh; this.dist = save.dist;
     this.resize();
     this._silKey = null; this.needs = true;
-    return { canvas: c, corners };
+    return { canvas: c, corners, pts };
   }
   screenshot() {
     this.renderer.render(this.scene, this.camera);

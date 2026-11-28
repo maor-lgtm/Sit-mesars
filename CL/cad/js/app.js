@@ -1,13 +1,14 @@
 // האפליקציה: ממשק בסגנון SolidWorks — מנהל פקודות, עץ פיצ'רים, מנהל מאפיינים, אזור גרפיקה
 import * as THREE from 'three';
 import { initKernel, rebuild, freeResult, newDoc, STD, refFrame, featureById, massProps, toSTL, edgeFromSegments, MATERIALS, v3, toWorld, M } from './model.js';
-import { Sketch, emptySketchData } from './sketch.js';
+import { Sketch, emptySketchData, isDim } from './sketch.js';
 import { View } from './view.js';
 import { Sketcher } from './sketcher.js';
 import { t, tt, getLang, setLang } from './i18n.js';
 import { icon, ICONS, installIconDefs } from './icons.js';
 import { toSWMacro, edgePoint } from './swmacro.js';
-import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE } from './export.js';
+import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE, holeCallout, table } from './export.js';
+import { dimText } from './dimgeom.js';
 
 import { $, h, evalNum } from './util.js';
 import { VERSION } from './version.js';
@@ -490,72 +491,157 @@ class App {
       } catch (err) { console.error(err); this.toast('Error: ' + err.message, 4000); }
     } }]);
   }
+  // חורים/מעגלים מתוך סקיצות של פיצ'רי שיחול (להערות קוטר ומיקום בשרטוט)
+  collectHoles() {
+    const out = [];
+    const upto = this.doc.rollback ?? this.doc.features.length;
+    for (const f of this.doc.features.slice(0, upto)) {
+      if (f.suppressed || f.type !== 'extrude') continue;
+      const sf = featureById(this.doc, f.sketch); const fr = this.res.frames.get(f.sketch); if (!sf || !fr) continue;
+      const sk = new Sketch(JSON.parse(JSON.stringify(sf.data)));
+      for (const e of sk.entities) {
+        if (e.t !== 'circle' || e.cons) continue;
+        const c = sk.pt(e.c); const w = toWorld(fr, c.x, c.y);
+        if (!out.some((h0) => v3.len(v3.sub(h0.c, w)) < 1e-6 && Math.abs(h0.d - 2 * e.r) < 1e-6)) out.push({ c: w, n: fr.n, d: 2 * e.r, cut: f.op === 'cut' });
+      }
+    }
+    return out;
+  }
+  featureRows() {
+    const he = getLang() === 'he';
+    const rows = []; let i = 0;
+    const upto = this.doc.rollback ?? this.doc.features.length;
+    const endTxt = (e, d) => (e === 'through' ? t('through') : e === 'throughBoth' ? t('throughBoth') : e === 'mid' ? `${t('mid')} ${fmt(d)} mm` : `${t('blind')} ${fmt(d)} mm`);
+    for (const f of this.doc.features.slice(0, upto)) {
+      if (f.suppressed) continue;
+      let type = '', det = '';
+      const skName = (id) => featureById(this.doc, id)?.name || '-';
+      switch (f.type) {
+        case 'sketch': {
+          type = t('sketchCmd');
+          const sk = new Sketch(JSON.parse(JSON.stringify(f.data)));
+          const dims = sk.cons.filter((c) => isDim(c) && !c.driven).map((c) => dimText(c));
+          const counts = {}; sk.entities.filter((e) => !e.ref).forEach((e) => (counts[e.t] = (counts[e.t] || 0) + 1));
+          det = `${t('sketchPlane')}: ${this.refName(f.ref)} · ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ')} · ${f.status ? t(f.status) : ''}` + (dims.length ? ` · ${he ? 'מידות' : 'Dims'}: ${dims.join(', ')}` : '');
+          break;
+        }
+        case 'extrude': type = t(f.op === 'cut' ? 'cut' : 'extrude'); det = `${t('profile')}: ${skName(f.sketch)} · ${t('dir1')}: ${endTxt(f.end, f.depth)}${f.rev ? ' (' + t('reverse') + ')' : ''}${f.dir2 && f.end !== 'mid' && f.end !== 'throughBoth' ? ` · ${t('dir2')}: ${endTxt(f.end2, f.depth2)}` : ''}`; break;
+        case 'revolve': type = t(f.op === 'cut' ? 'revcut' : 'revolve'); det = `${t('profile')}: ${skName(f.sketch)} · ${t('angle')}: ${fmt(f.angle)}°${f.mid ? ' (' + t('mid') + ')' : ''}`; break;
+        case 'fillet': type = t('fillet'); det = `R ${fmt(f.r)} mm · ${(f.edges || []).length} ${t('edges')}`; break;
+        case 'chamfer': type = t('chamfer'); det = `${fmt(f.d)} mm × 45° · ${(f.edges || []).length} ${t('edges')}`; break;
+        case 'lpattern': type = t('lpattern'); det = `${(f.feats || []).map(skName).join(', ')} · ${t('dir1')}: ${f.count} × ${fmt(f.spacing)} mm${f.dir2on ? ` · ${t('dir2')}: ${f.count2} × ${fmt(f.spacing2)} mm` : ''}`; break;
+        case 'cpattern': type = t('cpattern'); det = `${(f.feats || []).map(skName).join(', ')} · ${f.count} × ${fmt(f.angle)}°${f.equal !== false ? ' (' + t('equalSpacing') + ')' : ''}`; break;
+        case 'mirror': type = t('mirror'); det = `${(f.feats || []).map(skName).join(', ')} · ${t('mirrorPlane')}: ${this.refName(f.plane)}`; break;
+        case 'plane': type = t('plane'); det = `${t('refs')}: ${this.refName(f.ref)} · ${t('offset')}: ${fmt(f.offset)} mm`; break;
+      }
+      rows.push([String(++i), f.name, type, det]);
+    }
+    return rows;
+  }
   async buildPDF(notes) {
     const he = getLang() === 'he';
     const pages = [];
+    const S = PAGE.S;
     const date = new Date().toLocaleDateString(he ? 'he-IL' : 'en-GB');
     const body = this.res && !this.res.body.isEmpty() ? this.res.body : null;
     const mat = MATERIALS.find((m) => m.key === (this.doc.material || 'none')) || MATERIALS[0];
-    // ----- דף מודל: מבטים סטנדרטיים + איזומטרי -----
+    const V = (d, u) => this.view.quatFor(d, u);
+    const disp = this.view.display;
+    // צילום מבט ברזולוציה כפולה + הקרנת נקודות נוספות
+    const capView = (vw, iw, ih, box, margin, extra = []) => {
+      this.view.display = vw.iso ? 'shadedEdges' : 'hlr';
+      this.showBody();
+      const cap = this.view.capture(vw.q, Math.round(iw * S), Math.round(ih * S), box, margin, 1.6 * S, extra);
+      return { canvas: cap.canvas, corners: cap.corners.map((p) => [p[0] / S, p[1] / S]), pts: cap.pts.map((p) => [p[0] / S, p[1] / S]) };
+    };
+    const VIEWS = {
+      front: { k: 'v_front', q: V([0, 0, 1], [0, 1, 0]), dir: [0, 0, 1], dims: [['x', 'h'], ['y', 'v']] },
+      right: { k: 'v_right', q: V([1, 0, 0], [0, 1, 0]), dir: [1, 0, 0], dims: [['z', 'h'], ['y', 'v']] },
+      top: { k: 'v_top', q: V([0, 1, 0], [0, 0, -1]), dir: [0, 1, 0], dims: [['x', 'h'], ['z', 'v']] },
+      iso: { k: 'v_iso', q: V([1, 1, 1], [0, 1, 0]), iso: true },
+    };
+    const caption = (ctx, text, x, y) => { ctx.font = 'bold 24px Arial, sans-serif'; ctx.fillStyle = '#222'; ctx.textAlign = 'center'; ctx.direction = he ? 'rtl' : 'ltr'; ctx.fillText(text, x, y); };
+    const overall = (ctx, vw, cap, ox, oy, size, gap = 46) => {
+      const xs = cap.corners.map((p) => p[0]), ys = cap.corners.map((p) => p[1]);
+      const b = { x0: Math.min(...xs) + ox, x1: Math.max(...xs) + ox, y0: Math.min(...ys) + oy, y1: Math.max(...ys) + oy };
+      for (const [ax, dir] of vw.dims) {
+        const val = fmt(size[ax], 2);
+        if (dir === 'h') overallDim(ctx, [b.x0, b.y1], [b.x1, b.y1], [0, gap], val);
+        else overallDim(ctx, [b.x1, b.y0], [b.x1, b.y1], [gap, 0], val);
+      }
+      return b;
+    };
     if (body && this.view.bodyMesh) {
       const box = new THREE.Box3().setFromObject(this.view.bodyMesh);
       const size = box.getSize(new THREE.Vector3());
       const mp = massProps(body, mat.density);
-      const { c, ctx } = newPage();
-      const tb = titleBlock(ctx, this.doc.name, [
+      const holes = this.collectHoles();
+      const tbRows = [
         [t('material'), mat.key === 'none' ? t('notSpecified') : t('m_' + mat.key)],
         [t('massLbl'), mp.mass >= 1 ? fmt(mp.mass, 3) + ' kg' : fmt(mp.mass * 1000, 1) + ' g'],
         [t('bbox'), `${fmt(size.x, 1)} × ${fmt(size.y, 1)} × ${fmt(size.z, 1)}`],
         [t('unitsLbl'), 'mm'], [t('dateLbl'), date],
-      ], he);
-      const area = { x: PAGE.m + 14, y: PAGE.m + 14, w: PAGE.w - 2 * PAGE.m - 28, h: tb.y - PAGE.m - 28 };
-      const cw = area.w / 2, ch = area.h / 2;
-      const V = (d, u) => this.view.quatFor(d, u);
-      const views = [
-        { k: 'v_front', q: V([0, 0, 1], [0, 1, 0]), cell: [0, 0], dims: [['x', 'h'], ['y', 'v']] },
-        { k: 'v_right', q: V([1, 0, 0], [0, 1, 0]), cell: [1, 0], dims: [['z', 'h'], ['y', 'v']] },
-        { k: 'v_top', q: V([0, 1, 0], [0, 0, -1]), cell: [0, 1], dims: [['x', 'h'], ['z', 'v']] },
-        { k: 'v_iso', q: V([1, 1, 1], [0, 1, 0]), cell: [1, 1], iso: true },
       ];
-      const disp = this.view.display;
-      for (const vw of views) {
-        this.view.display = vw.iso ? 'shadedEdges' : 'hlr';
-        this.showBody();
-        const iw = Math.round(cw - 30), ih = Math.round(ch - 50);
-        const cap = this.view.capture(vw.q, iw, ih, box, vw.iso ? 1.25 : 1.7);
-        const ox = area.x + vw.cell[0] * cw + 15, oy = area.y + vw.cell[1] * ch + 8;
-        ctx.drawImage(cap.canvas, ox, oy);
-        ctx.font = 'bold 24px Arial, sans-serif'; ctx.fillStyle = '#222'; ctx.textAlign = 'center'; ctx.direction = he ? 'rtl' : 'ltr';
-        ctx.fillText(t('view') + ' ' + t(vw.k), ox + iw / 2, oy + ih + 30);
-        if (vw.dims) {
-          const xs = cap.corners.map((p) => p[0]), ys = cap.corners.map((p) => p[1]);
-          const x0 = Math.min(...xs) + ox, x1 = Math.max(...xs) + ox, y0 = Math.min(...ys) + oy, y1 = Math.max(...ys) + oy;
-          for (const [ax, dir] of vw.dims) {
-            const val = fmt(size[ax], 2);
-            if (dir === 'h') overallDim(ctx, [x0, y1], [x1, y1], [0, 46], val);
-            else overallDim(ctx, [x1, y0], [x1, y1], [46, 0], val);
-          }
+      // ----- דף 1: סקירה — 3 מבטים + איזומטרי -----
+      {
+        const { c, ctx } = newPage();
+        const tb = titleBlock(ctx, this.doc.name, tbRows, he);
+        const area = { x: PAGE.m + 14, y: PAGE.m + 14, w: PAGE.w - 2 * PAGE.m - 28, h: tb.y - PAGE.m - 28 };
+        const cw = area.w / 2, ch = area.h / 2;
+        const cells = [['front', 0, 0], ['right', 1, 0], ['top', 0, 1], ['iso', 1, 1]];
+        for (const [key, cx, cy] of cells) {
+          const vw = VIEWS[key]; const iw = Math.round(cw - 30), ih = Math.round(ch - 50);
+          const cap = capView(vw, iw, ih, box, vw.iso ? 1.25 : 1.7);
+          const ox = area.x + cx * cw + 15, oy = area.y + cy * ch + 8;
+          ctx.drawImage(cap.canvas, ox, oy, iw, ih);
+          caption(ctx, t('view') + ' ' + t(vw.k), ox + iw / 2, oy + ih + 30);
+          if (vw.dims) overall(ctx, vw, cap, ox, oy, size);
         }
+        if (notes && notes.trim()) {
+          const nx = PAGE.m + 14, nw = tb.x - nx - 20, ny = tb.y;
+          ctx.save(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.strokeRect(nx, ny, nw, tb.h);
+          ctx.font = 'bold 22px Arial, sans-serif'; ctx.fillStyle = '#000'; ctx.direction = he ? 'rtl' : 'ltr'; ctx.textAlign = he ? 'right' : 'left';
+          const tx = he ? nx + nw - 12 : nx + 12;
+          ctx.fillText(t('notes') + ':', tx, ny + 30);
+          ctx.font = '21px Arial, sans-serif';
+          let yy = ny + 62;
+          for (const para of notes.split('\n')) {
+            let line = '';
+            for (const w of para.split(' ')) { const test = line ? line + ' ' + w : w; if (ctx.measureText(test).width > nw - 24 && line) { ctx.fillText(line, tx, yy); yy += 28; line = w; } else line = test; }
+            ctx.fillText(line, tx, yy); yy += 28;
+            if (yy > ny + tb.h - 8) break;
+          }
+          ctx.restore();
+        }
+        pages.push(c);
+      }
+      // ----- דף לכל מבט: גדול, עם מידות כוללות, קטרי חורים ומיקומם -----
+      for (const key of ['front', 'top', 'right']) {
+        const vw = VIEWS[key];
+        const { c, ctx } = newPage();
+        const tb = titleBlock(ctx, `${this.doc.name} — ${t(vw.k)}`, tbRows, he);
+        const iw = PAGE.w - 2 * PAGE.m - 260, ih = tb.y - PAGE.m - 120;
+        const vis = holes.filter((h0) => Math.abs(v3.dot(h0.n, vw.dir)) > 0.999).slice(0, 10);
+        // נקודה על ההיקף לחישוב רדיוס במסך
+        const radPts = vis.map((h0) => { const u = Math.abs(h0.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]; const w = v3.norm(v3.cross(h0.n, u)); return v3.add(h0.c, v3.mul(w, h0.d / 2)); });
+        const cap = capView(vw, iw, ih, box, 1.45, [...vis.map((h0) => h0.c), ...radPts]);
+        const ox = PAGE.m + 60, oy = PAGE.m + 40;
+        ctx.drawImage(cap.canvas, ox, oy, iw, ih);
+        caption(ctx, t('view') + ' ' + t(vw.k), ox + iw / 2, PAGE.m + 34);
+        const b = overall(ctx, vw, cap, ox, oy, size, 50);
+        const hSize = size[vw.dims[0][0]], vSize = size[vw.dims[1][0]];
+        vis.forEach((h0, i) => {
+          const p = [cap.pts[i][0] + ox, cap.pts[i][1] + oy];
+          const pr = [cap.pts[vis.length + i][0] + ox, cap.pts[vis.length + i][1] + oy];
+          const rPx = Math.hypot(pr[0] - p[0], pr[1] - p[1]);
+          holeCallout(ctx, p, rPx, 'Ø' + fmt(h0.d, 2));
+          const dx = (p[0] - b.x0) * hSize / Math.max(1e-6, b.x1 - b.x0), dy = (b.y1 - p[1]) * vSize / Math.max(1e-6, b.y1 - b.y0);
+          if (dx > 0.01) overallDim(ctx, [b.x0, b.y1], [p[0], b.y1], [0, 50 + 38 * (i + 1)], fmt(dx, 2));
+          if (dy > 0.01) overallDim(ctx, [b.x0, b.y1], [b.x0, p[1]], [-(50 + 38 * (i + 1)), 0], fmt(dy, 2));
+        });
+        pages.push(c);
       }
       this.view.display = disp; this.showBody(); this.refreshScene();
-      // הערות
-      if (notes && notes.trim()) {
-        const nx = PAGE.m + 14, nw = tb.x - nx - 20, ny = tb.y;
-        ctx.save(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.strokeRect(nx, ny, nw, tb.h);
-        ctx.font = 'bold 22px Arial, sans-serif'; ctx.fillStyle = '#000'; ctx.direction = he ? 'rtl' : 'ltr'; ctx.textAlign = he ? 'right' : 'left';
-        const tx = he ? nx + nw - 12 : nx + 12;
-        ctx.fillText(t('notes') + ':', tx, ny + 30);
-        ctx.font = '21px Arial, sans-serif';
-        let yy = ny + 62;
-        for (const para of notes.split('\n')) {
-          let line = '';
-          for (const w of para.split(' ')) { const test = line ? line + ' ' + w : w; if (ctx.measureText(test).width > nw - 24 && line) { ctx.fillText(line, tx, yy); yy += 28; line = w; } else line = test; }
-          ctx.fillText(line, tx, yy); yy += 28;
-          if (yy > ny + tb.h - 8) break;
-        }
-        ctx.restore();
-      }
-      pages.push(c);
     }
     // ----- דף לכל סקיצה -----
     for (const f of this.exportSketches()) {
@@ -564,6 +650,15 @@ class App {
       const tb = titleBlock(ctx, f.name, [[t('sketchPlane'), this.refName(f.ref)], [t('state'), f.status ? t(f.status) : '-'], [t('part'), this.doc.name], [t('unitsLbl'), 'mm'], [t('dateLbl'), date]], he);
       const area = { x: PAGE.m + 30, y: PAGE.m + 30, w: PAGE.w - 2 * PAGE.m - 60, h: tb.y - PAGE.m - 50 };
       drawSketch(ctx, sk, area, { k: 1 });
+      pages.push(c);
+    }
+    // ----- טבלת פיצ'רים -----
+    const rows = this.featureRows();
+    if (rows.length) {
+      const { c, ctx } = newPage();
+      ctx.font = 'bold 30px Arial, sans-serif'; ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.direction = he ? 'rtl' : 'ltr';
+      ctx.fillText(`${this.doc.name} — ${he ? 'עץ הפיצ\'רים' : 'Feature tree'}`, PAGE.m + 30, PAGE.m + 50);
+      table(ctx, PAGE.m + 30, PAGE.m + 80, PAGE.w - 2 * PAGE.m - 60, [{ t: '#', w: 0.04 }, { t: he ? 'שם' : 'Name', w: 0.16 }, { t: he ? 'סוג' : 'Type', w: 0.16 }, { t: he ? 'פרטים' : 'Details', w: 0.64 }], rows, he);
       pages.push(c);
     }
     if (!pages.length) { const { c, ctx } = newPage(); titleBlock(ctx, this.doc.name, [[t('dateLbl'), date]], he); pages.push(c); }

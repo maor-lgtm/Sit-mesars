@@ -148,11 +148,13 @@ export async function canvasesToPDF(canvases) {
 }
 
 // ================= דף שרטוט: מסגרת וטבלת כותרת =================
-export const PAGE = { w: 1754, h: 1240, m: 36 };
+export const PAGE = { w: 1754, h: 1240, m: 36, S: 2 };
 export function newPage() {
-  const c = document.createElement('canvas'); c.width = PAGE.w; c.height = PAGE.h;
+  // רזולוציה כפולה (≈300dpi) לפרטים חדים; ציור בקואורדינטות לוגיות
+  const c = document.createElement('canvas'); c.width = PAGE.w * PAGE.S; c.height = PAGE.h * PAGE.S;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.scale(PAGE.S, PAGE.S);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, PAGE.w, PAGE.h);
   ctx.strokeStyle = '#000'; ctx.lineWidth = 3; ctx.strokeRect(PAGE.m, PAGE.m, PAGE.w - 2 * PAGE.m, PAGE.h - 2 * PAGE.m);
   return { c, ctx };
 }
@@ -212,5 +214,53 @@ export function overallDim(ctx, a, b, off, text, k = 1) {
   ctx.fillStyle = '#fff'; ctx.fillRect(-tw / 2 - 4, -26 * k, tw + 8, 24 * k);
   ctx.fillStyle = '#0b3d91'; ctx.fillText(text, 0, -4);
   ctx.restore();
+}
+// הערת קוטר עם קו מוביל
+export function holeCallout(ctx, p, rPx, text) {
+  const a = -Math.PI / 4; const sx = p[0] + Math.cos(a) * rPx, sy = p[1] + Math.sin(a) * rPx;
+  const ex = sx + 46, ey = sy - 46;
+  ctx.save(); ctx.strokeStyle = '#0b3d91'; ctx.fillStyle = '#0b3d91'; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(ex + 10, ey); ctx.stroke();
+  const ar = 12, ang = Math.atan2(sy - ey, sx - ex);
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - ar * Math.cos(ang - 0.3), sy - ar * Math.sin(ang - 0.3)); ctx.lineTo(sx - ar * Math.cos(ang + 0.3), sy - ar * Math.sin(ang + 0.3)); ctx.closePath(); ctx.fill();
+  ctx.font = '600 21px Arial, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(text).width; ctx.fillStyle = '#fff'; ctx.fillRect(ex + 12, ey - 13, tw + 8, 26);
+  ctx.fillStyle = '#0b3d91'; ctx.fillText(text, ex + 16, ey);
+  // סימן מרכז
+  ctx.strokeStyle = '#555'; ctx.lineWidth = 1; ctx.setLineDash([8, 3, 2, 3]);
+  ctx.beginPath(); ctx.moveTo(p[0] - rPx - 8, p[1]); ctx.lineTo(p[0] + rPx + 8, p[1]); ctx.moveTo(p[0], p[1] - rPx - 8); ctx.lineTo(p[0], p[1] + rPx + 8); ctx.stroke();
+  ctx.restore();
+}
+// טבלה פשוטה
+export function table(ctx, x, y, w, cols, rows, rtl) {
+  const rh = 34; const widths = cols.map((c) => c.w * w);
+  ctx.save(); ctx.font = 'bold 19px Arial, sans-serif'; ctx.textBaseline = 'middle'; ctx.direction = rtl ? 'rtl' : 'ltr';
+  ctx.fillStyle = '#eef2f7'; ctx.fillRect(x, y, w, rh); ctx.strokeStyle = '#8a94a6'; ctx.lineWidth = 1;
+  let cx = x;
+  cols.forEach((c, i) => { ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.fillText(c.t, cx + 8, y + rh / 2); cx += widths[i]; });
+  ctx.font = '18px Arial, sans-serif';
+  let yy = y + rh;
+  for (const r of rows) {
+    // שבירת שורה בעמודה האחרונה
+    const lines = []; const last = String(r[r.length - 1]); const maxW = widths[widths.length - 1] - 16;
+    let cur = '';
+    for (const wd of last.split(' ')) { const tst = cur ? cur + ' ' + wd : wd; if (ctx.measureText(tst).width > maxW && cur) { lines.push(cur); cur = wd; } else cur = tst; }
+    lines.push(cur);
+    const h = Math.max(rh, 10 + lines.length * 24);
+    if (yy + h > PAGE.h - PAGE.m - 10) break;
+    cx = x;
+    r.forEach((v, i) => {
+      ctx.fillStyle = '#111'; ctx.textAlign = 'left';
+      if (i === r.length - 1) lines.forEach((ln, k) => ctx.fillText(ln, cx + 8, yy + 17 + k * 24));
+      else ctx.fillText(String(v), cx + 8, yy + h / 2);
+      cx += widths[i];
+    });
+    ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke();
+    yy += h;
+  }
+  ctx.strokeRect(x, y, w, yy - y);
+  cx = x; for (let i = 0; i < widths.length - 1; i++) { cx += widths[i]; ctx.beginPath(); ctx.moveTo(cx, y); ctx.lineTo(cx, yy); ctx.stroke(); }
+  ctx.restore();
+  return yy;
 }
 export { fmt, toWorld };
