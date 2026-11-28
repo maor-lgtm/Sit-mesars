@@ -1190,14 +1190,44 @@ class App {
     return g;
   }
   num(label, value, onChange, opts = {}) {
-    const inp = h('input', { type: 'text', inputmode: 'decimal', value: fmt(value, 3), dir: 'ltr' });
-    const set = (v) => { if (!Number.isFinite(v)) return; if (opts.min !== undefined) v = Math.max(opts.min, v); if (opts.max !== undefined) v = Math.min(opts.max, v); if (opts.int) v = Math.round(v); inp.value = fmt(v, 3); onChange(v); this.schedulePreview(); };
+    const inp = h('input', { type: 'text', inputmode: 'none', value: fmt(value, 3), dir: 'ltr' });
+    const clamp = (v) => { if (opts.min !== undefined) v = Math.max(opts.min, v); if (opts.max !== undefined) v = Math.min(opts.max, v); if (opts.int) v = Math.round(v); return v; };
+    const set = (v) => { if (!Number.isFinite(v)) return; v = clamp(v); inp.value = fmt(v, 3); onChange(v); this.schedulePreview(); };
+    const live = (v) => { if (!Number.isFinite(v)) return; onChange(clamp(v)); this.schedulePreview(); };
     inp.addEventListener('change', () => set(evalNum(inp.value)));
+    inp.addEventListener('click', () => this.openNumpad(inp, live, set, opts));
     inp.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp') { e.preventDefault(); set(evalNum(inp.value) + (opts.step || 1)); } if (e.key === 'ArrowDown') { e.preventDefault(); set(evalNum(inp.value) - (opts.step || 1)); } });
     inp.addEventListener('focus', () => setTimeout(() => inp.select(), 0));
     return h('div', { cls: 'prow' }, opts.icon ? h('span', { cls: 'pri', html: ICONS[opts.icon] }) : null, h('label', { dir: 'auto' }, label),
       h('div', { cls: 'spin' }, inp, h('span', { cls: 'unit' }, opts.unit ?? 'mm'),
         h('div', { cls: 'sb' }, h('button', { onclick: () => set(evalNum(inp.value) + (opts.step || 1)) }, '▲'), h('button', { onclick: () => set(evalNum(inp.value) - (opts.step || 1)) }, '▼'))));
+  }
+  // מקלדת מספרים צפה לשדות מספר (בלי מקלדת המערכת)
+  openNumpad(inp, live, set, opts = {}) {
+    this.closePopups();
+    let fresh = true;
+    const commit = () => { set(evalNum(inp.value)); };
+    const press = (k) => {
+      if (k === 'ok') { commit(); this.closePopups(); return; }
+      if (k === 'back') { inp.value = fresh ? '' : inp.value.slice(0, -1); fresh = false; live(evalNum(inp.value)); return; }
+      if (k === 'clr') { inp.value = ''; fresh = false; return; }
+      if (k === 'neg') { inp.value = inp.value.startsWith('-') ? inp.value.slice(1) : '-' + inp.value; fresh = false; live(evalNum(inp.value)); return; }
+      if (fresh) { inp.value = ''; fresh = false; }
+      if (k === '.' && (inp.value.includes('.') || opts.int)) return;
+      inp.value += k; live(evalNum(inp.value));
+    };
+    const pad = h('div', { cls: 'numpad' });
+    for (const k of ['7', '8', '9', 'back', '4', '5', '6', 'clr', '1', '2', '3', 'neg', '0', '.', 'ok']) {
+      const b = h('button', { cls: 'np' + (k === 'ok' ? ' np-ok' : '') + (['back', 'clr', 'neg'].includes(k) ? ' np-fn' : ''), html: k === 'ok' ? ICONS.ok : null }, k === 'ok' ? null : ({ back: '⌫', clr: 'C', neg: '±' }[k] ?? k));
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); press(k); });
+      pad.append(b);
+    }
+    const r = inp.getBoundingClientRect();
+    const anchor = { getBoundingClientRect: () => ({ left: r.right + 50, right: r.right + 50, top: r.top - 10, bottom: r.top - 10 }) };
+    const m = this.popup(anchor, [{ el: pad }], 'numpop');
+    inp.classList.add('np-active');
+    const obs = new MutationObserver(() => { if (!m.isConnected) { inp.classList.remove('np-active'); commit(); obs.disconnect(); } });
+    obs.observe(document.body, { childList: true });
   }
   sel_(label, options, value, onChange, ic) {
     const s = h('select', { onchange: (e) => { onChange(e.target.value); this.schedulePreview(); } }, ...options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));

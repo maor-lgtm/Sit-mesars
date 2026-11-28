@@ -1,5 +1,5 @@
 // Service worker: עבודה גם בלי אינטרנט
-const CACHE = 'padcad-v7';
+const CACHE = 'padcad-v8';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/app.js', 'js/util.js', 'js/model.js', 'js/sketch.js', 'js/solver.js', 'js/sketcher.js', 'js/view.js', 'js/i18n.js', 'js/icons.js', 'js/lib-lines.js', 'js/dimgeom.js', 'js/export.js', 'js/swmacro.js',
   'lib/three.module.min.js', 'lib/manifold.js', 'lib/manifold.wasm', 'lib/addons/LineSegments2.js', 'lib/addons/LineSegmentsGeometry.js', 'lib/addons/LineMaterial.js', 'lib/addons/BufferGeometryUtils.js'];

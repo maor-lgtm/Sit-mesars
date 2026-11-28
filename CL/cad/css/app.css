@@ -278,3 +278,6 @@ textarea.notes { width: 100%; border: 1px solid #b8c0cc; border-radius: 4px; pad
 .np-fn { background: #eef1f5; font-size: 19px; }
 .np-ok { grid-column: span 2; background: #e7f6e9; border-color: #8cc79a; display: flex; align-items: center; justify-content: center; }
 .np-ok svg { width: 26px; height: 26px; }
+
+.popup.numpop { min-width: 0; padding: 0 6px 8px; }
+.spin input.np-active { background: #fde3ea; }
