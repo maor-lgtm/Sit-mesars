@@ -691,7 +691,8 @@ export class Sketcher {
     const [sx, sy] = this.view.project(wp);
     const r = this.view.canvas.getBoundingClientRect();
     const old = c.value;
-    const inp = h('input', { type: 'text', inputmode: 'decimal', value: fmt(c.value, 4), dir: 'ltr' });
+    // inputmode=none: בלי מקלדת המערכת באייפד — מקלדת מספרים משלנו
+    const inp = h('input', { type: 'text', inputmode: 'none', value: fmt(c.value, 4), dir: 'ltr' });
     const apply = (v, close) => {
       if (!Number.isFinite(v) || (c.t !== 'angle' && v <= 0 && c.t !== 'pldist' && c.t !== 'lldist')) return false;
       const back = JSON.stringify(this.sk.data);
@@ -709,13 +710,36 @@ export class Sketcher {
       h('div', { cls: 'mod-r' }, inp,
         h('button', { cls: 'mok', title: t('ok'), onclick: () => apply(evalNum(inp.value), true), html: ICONS.ok }),
         h('button', { cls: 'mno', title: t('cancel'), onclick: () => { apply(old, true); }, html: ICONS.cancel })),
-      modeBtns);
+      modeBtns, null);
+    // מקלדת מספרים
+    let fresh = true;
+    const live = () => { const v = evalNum(inp.value); if (Number.isFinite(v)) apply(v, false); };
+    const press = (k) => {
+      if (k === 'ok') { apply(evalNum(inp.value), true); return; }
+      if (k === 'back') { inp.value = fresh ? '' : inp.value.slice(0, -1); fresh = false; live(); return; }
+      if (k === 'clr') { inp.value = ''; fresh = false; return; }
+      if (k === 'neg') { inp.value = inp.value.startsWith('-') ? inp.value.slice(1) : '-' + inp.value; fresh = false; live(); return; }
+      if (fresh) { inp.value = ''; fresh = false; }
+      if (k === '.' && inp.value.includes('.')) return;
+      inp.value += k; live();
+    };
+    const keys = [['7', '8', '9', 'back'], ['4', '5', '6', 'clr'], ['1', '2', '3', 'neg'], ['0', '.', 'ok']];
+    const pad = h('div', { cls: 'numpad' });
+    for (const row of keys) for (const k of row) {
+      const lbl = { back: '⌫', clr: 'C', neg: '±', ok: '' }[k] ?? k;
+      const b = h('button', { cls: 'np' + (k === 'ok' ? ' np-ok' : '') + (['back', 'clr', 'neg'].includes(k) ? ' np-fn' : ''), html: k === 'ok' ? ICONS.ok : null }, k === 'ok' ? null : lbl);
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); press(k); });
+      pad.append(b);
+    }
+    el.append(pad);
+    inp.addEventListener('keydown', () => { fresh = false; });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apply(evalNum(inp.value), true); } if (e.key === 'Escape') { apply(old, true); } });
     inp.addEventListener('input', () => { const v = evalNum(inp.value); if (Number.isFinite(v)) apply(v, false); });
     document.body.append(el);
     const er = el.getBoundingClientRect();
     let x = r.left + sx + 16, y = r.top + sy - er.height - 10;
     if (x + er.width > innerWidth - 8) x = innerWidth - er.width - 8; if (y < 8) y = r.top + sy + 20;
+    if (y + er.height > innerHeight - 8) y = Math.max(8, innerHeight - er.height - 8);
     el.style.left = x + 'px'; el.style.top = y + 'px';
     this.modifyEl = el;
     setTimeout(() => { inp.focus(); inp.select(); }, 30);
