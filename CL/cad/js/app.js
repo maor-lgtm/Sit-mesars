@@ -123,6 +123,7 @@ class App {
       sketch: [
         sk ? { k: 'exitSketch', fn: () => this.exitSketch(true), big: 1 } : { k: 'sketchCmd', icon: 'sketch', fn: () => this.cmdSketch(), big: 1 },
         { k: 'smartDim', fn: () => this.skTool('smartDim'), big: 1 },
+        { k: 'normalTo', fn: () => this.normalToSel(), big: 1 },
         { sep: 1 },
         { k: 'line', fn: () => this.skTool('line') }, { k: 'centerline', fn: () => this.skTool('centerline') },
         { k: 'rect', fn: () => this.skTool('rect') }, { k: 'crect', fn: () => this.skTool('crect') },
@@ -142,7 +143,7 @@ class App {
     const tool = this.skm && this.skm.tool;
     for (const d of defs[this.tab]) {
       if (d.sep) { box.append(h('span', { cls: 'csep' })); continue; }
-      const needSketch = this.tab === 'sketch' && !['sketchCmd', 'exitSketch'].includes(d.k) && !this.skm;
+      const needSketch = this.tab === 'sketch' && !['sketchCmd', 'exitSketch', 'normalTo'].includes(d.k) && !this.skm;
       const b = h('button', { cls: 'cbtn' + (d.big ? ' big' : '') + (tool === d.k ? ' on' : '') + (needSketch ? ' dis' : ''), title: tt(d.k), onclick: () => { if (needSketch) { this.cmdSketch(); return; } this.closePopups(); d.fn(); } },
         h('span', { cls: 'ci', html: ICONS[d.icon || d.k] }), h('span', { cls: 'cl' }, t(d.k)));
       box.append(b);
@@ -159,6 +160,7 @@ class App {
     const b = (ic, title, fn, drop) => h('button', { cls: 'hu' + (drop ? ' drop' : ''), title, onclick: (e) => fn(e.currentTarget) }, h('span', { html: ICONS[ic] }), drop ? h('i', { cls: 'caret' }) : null);
     hu.append(
       b('zoomFit', t('zoomFit') + ' (F)', () => this.zoomFit()),
+      b('normalTo', t('normalTo') + ' (Ctrl+8)', () => this.normalToSel()),
       b('prevView', t('prevView'), () => this.prevView()),
       b('section', t('section'), () => this.cmdSection()),
       h('span', { cls: 'husep' }),
@@ -247,8 +249,13 @@ class App {
   }
   zoomFit(anim = true) { this.view.fit(this.sceneBox(), anim); }
   normalToSel() {
+    // בסקיצה: מבט ניצב למישור הסקיצה. אחרת: לפריט הנבחר, ואם אין — לסקיצה האחרונה או למבט קדמי
+    this.pushView();
+    if (this.skm) { this.view.normalTo(this.skm.frame); return; }
     const fr = this.selFrame();
-    if (fr) { this.pushView(); this.view.normalTo(fr); } else if (this.skm) this.view.normalTo(this.skm.frame);
+    if (fr) { this.view.normalTo(fr); return; }
+    const last = [...this.doc.features.slice(0, this.doc.rollback ?? this.doc.features.length)].reverse().find((f) => f.type === 'sketch' && this.res.frames.get(f.id));
+    if (last) this.view.normalTo(this.res.frames.get(last.id)); else this.view.setView('front');
   }
   selFrame() {
     for (const s of this.sel) {
