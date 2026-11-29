@@ -1210,7 +1210,9 @@ class App {
     if (this.pm) {
       const box = this.pm.boxes && this.pm.boxes.find((b) => b.key === this.pm.active);
       accepts = box ? box.accepts : (this.pm.accepts || []);
-      const it = this.pickAt(ev, accepts);
+      let it = this.pickAt(ev, accepts);
+      // לא נמצא מה שהתיבה הפעילה מחפשת — מנסים את שאר התיבות
+      if (!it && this.pm.boxes && this.pm.boxes.length > 1) it = this.pickAt(ev, [...new Set(this.pm.boxes.flatMap((b) => b.accepts || []))]);
       if (it) this.pmSelect(it);
       return;
     }
@@ -1391,16 +1393,22 @@ class App {
   pmSelect(item) {
     const pm = this.pm; if (!pm) return false;
     if (pm.onSelect && pm.onSelect(item)) { this.renderPM(); this.refreshScene(); this.schedulePreview(); return true; }
-    const box = pm.boxes.find((b) => b.key === pm.active);
+    let box = pm.boxes.find((b) => b.key === pm.active);
     if (!box) return false;
-    const conv = box.convert ? box.convert(item) : item;
-    if (!conv) return true;
+    let conv = box.convert ? box.convert(item) : item;
+    if (!conv) {
+      // ניתוב חכם: הפריט שייך לתיבה אחרת (למשל קו כיוון כשהתיבה הפעילה היא פיצ'רים)
+      for (const b of pm.boxes) { if (b === box || !b.convert) continue; const c2 = b.convert(item); if (c2) { box = b; conv = c2; pm.active = b.key; break; } }
+      if (!conv) return true;
+    }
     const same = (a) => JSON.stringify([a.kind, a.id, a.which, a.seg, a.face, a.axis]) === JSON.stringify([conv.kind, conv.id, conv.which, conv.seg, conv.face, conv.axis]);
     const i = box.items.findIndex(same);
     if (i >= 0) box.items.splice(i, 1);
     else if (box.multi) box.items.push(conv); else box.items = [conv];
     if (box.onChange) box.onChange(box.items);
     if (!box.multi && box.items.length && box.next) pm.active = box.next;
+    // אחרי בחירת פיצ'ר ראשון — עוברים אוטומטית לתיבה הריקה הבאה
+    if (box.multi && box.autoNext && box.items.length === 1 && i < 0) { const nb = pm.boxes.find((b) => b.key === box.autoNext); if (nb) pm.active = nb.key; }
     this.renderPM(); this.refreshScene(); this.schedulePreview();
     return true;
   }
@@ -1662,10 +1670,23 @@ class App {
     return null;
   }
   featsBox(f, label) {
-    const box = { key: 'feats', label, icon: f.type, accepts: ['sketch'], multi: true, items: (f.feats || []).map((id) => ({ kind: 'feat', id })), hint: getLang() === 'he' ? 'בחר פיצ\'רים בעץ' : 'Select features in the tree',
-      convert: (it) => { if (it.kind !== 'feat') return null; const x = featureById(this.doc, it.id); if (!x || ['sketch', 'plane'].includes(x.type)) { const p = this.doc.features.find((y) => y.sketch === it.id); return p ? { kind: 'feat', id: p.id } : null; } return { kind: 'feat', id: x.id }; },
+    const box = { key: 'feats', label, icon: f.type, accepts: ['sketch', 'face'], multi: true, items: (f.feats || []).map((id) => ({ kind: 'feat', id })), hint: getLang() === 'he' ? 'בחר פיצ\'ר בעץ או הקש על פאה שלו במודל' : 'Select a feature in the tree or tap one of its faces',
+      convert: (it) => { if (it.kind === 'face') { const fid = this.featureAtFace(it); return fid ? { kind: 'feat', id: fid } : null; } if (it.kind !== 'feat') return null; const x = featureById(this.doc, it.id); if (!x || ['sketch', 'plane'].includes(x.type)) { const p = this.doc.features.find((y) => y.sketch === it.id); return p ? { kind: 'feat', id: p.id } : null; } return { kind: 'feat', id: x.id }; },
       onChange: (items) => { f.feats = items.map((i) => i.id); } };
     return box;
+  }
+  // איזה פיצ'ר יצר את הפאה שהוקשה (לפי הכלי שמכיל את נקודת הפגיעה)
+  featureAtFace(it) {
+    if (!this.res || !it.point) return null;
+    const p = it.point; const upto = this.doc.rollback ?? this.doc.features.length;
+    const list = this.doc.features.slice(0, upto).filter((f) => !f.suppressed && ['extrude', 'revolve', 'fillet', 'chamfer'].includes(f.type)).reverse();
+    for (const f of list) {
+      for (const tl of this.res.tools.get(f.id) || []) {
+        const b = tl.tool.boundingBox(); const eps = 1e-3 * Math.max(1, ...b.max.map((v, i) => v - b.min[i]));
+        if (p.every((v, i) => v >= b.min[i] - eps && v <= b.max[i] + eps)) return f.id;
+      }
+    }
+    return null;
   }
   cmdPattern(type) {
     if (this.skm) this.exitSketch(true);
@@ -1677,7 +1698,7 @@ class App {
   }
   patternPM(f, isNew) {
     const insertIdx = isNew ? (this.doc.rollback ?? this.doc.features.length) : this.doc.features.findIndex((x) => x.id === f.id);
-    const featsBox = this.featsBox(f, t('featsToPattern'));
+    const featsBox = this.featsBox(f, t('featsToPattern')); featsBox.autoNext = 'd1';
     const lin = f.type === 'lpattern';
     const dirItem = (d) => (d.kind === 'axis' ? { kind: 'axis', axis: d.name } : { kind: 'dir', label: d.label || (getLang() === 'he' ? 'צלע' : 'Edge'), v: d });
     const mkDirBox = (key, field) => ({ key, label: lin ? t('direction') : t('axis'), icon: 'refGeom', accepts: ['skline', 'edge', 'face'], items: f[field] ? [dirItem(f[field])] : [], hint: lin ? t('selectDir') : t('selectAxis'),
