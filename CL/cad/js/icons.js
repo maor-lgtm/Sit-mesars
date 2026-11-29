@@ -133,11 +133,22 @@ Object.assign(ICONS, {
 });
 
 // הגדרות ההדרגות פעם אחת בראש המסמך (כדי שיעבדו גם כשאייקון ראשון מוסתר)
+// ---------- פלטת "עתידנית": ניאון ציאן/סגול/מג'נטה ----------
+const NEON = {
+  '#fde68a': '#a5f3fc', '#f59e0b': '#06b6d4', '#fffbeb': '#ecfeff', '#fcd34d': '#67e8f9', '#b45309': '#0e7490', '#78350f': '#164e63', '#d97706': '#0891b2', '#fbbf24': '#22d3ee', '#fef3c7': '#cffafe', '#be123c': '#a21caf',
+  '#e2e8f0': '#e0e7ff', '#94a3b8': '#818cf8', '#475569': '#4338ca', '#cbd5e1': '#c7d2fe', '#334155': '#312e81', '#64748b': '#6366f1',
+  '#60a5fa': '#38bdf8', '#1d4ed8': '#7c3aed', '#2563eb': '#6366f1', '#dbeafe': '#e0f2fe', '#93c5fd': '#c4b5fd', '#bfdbfe': '#ddd6fe', '#1e40af': '#5b21b6',
+  '#4ade80': '#6ee7b7', '#15803d': '#059669', '#16a34a': '#10b981', '#22c55e': '#34d399',
+  '#fb7185': '#f472b6', '#dc2626': '#c026d3', '#ef4444': '#ec4899', '#f87171': '#f472b6',
+};
+const neon = (str) => str.replace(/#[0-9a-fA-F]{6}\b/g, (c) => NEON[c.toLowerCase()] || c);
+for (const k of Object.keys(ICONS)) ICONS[k] = neon(ICONS[k]);
+const DEFS_N = neon(DEFS);
 export function installIconDefs() {
   if (document.getElementById('icon-defs')) return;
   const d = document.createElement('div'); d.id = 'icon-defs';
   d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
-  d.innerHTML = `<svg width="0" height="0">${DEFS}</svg>`;
+  d.innerHTML = `<svg width="0" height="0">${DEFS_N}</svg>`;
   document.body.prepend(d);
 }
 export function icon(name, cls = '') {
