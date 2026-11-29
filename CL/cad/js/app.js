@@ -272,13 +272,31 @@ class App {
   }
   zoomFit(anim = true) { this.view.fit(this.sceneBox(), anim); }
   normalToSel() {
-    // בסקיצה: מבט ניצב למישור הסקיצה. אחרת: לפריט הנבחר, ואם אין — לסקיצה האחרונה או למבט קדמי
+    // מבט ניצב + מירכוז וזום על האובייקט: הסקיצה הפעילה / הפאה או המישור הנבחרים / הסקיצה האחרונה
     this.pushView();
-    if (this.skm) { this.view.normalTo(this.skm.frame); return; }
+    const sketchPts = (sk, fr) => { const out = []; for (const e of sk.entities) for (const [x, y] of sk.polyline(e, 24)) out.push(toWorld(fr, x, y)); return out; };
+    const bodyPts = () => { if (!this.view.bodyMesh) return []; const b = new THREE.Box3().setFromObject(this.view.bodyMesh); const o = []; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) o.push([x, y, z]); return o; };
+    if (this.skm) {
+      let pts = []; for (const e of this.skm.sk.entities) if (!e.ref) for (const [x, y] of this.skm.sk.polyline(e, 24)) pts.push(toWorld(this.skm.frame, x, y));
+      // רק ישויות אמיתיות (לא קווי ייחוס); אם אין — הגוף, ואם גם הוא ריק — סביב הראשית
+      if (!pts.length) pts = bodyPts();
+      if (!pts.length) { const f = this.skm.frame; pts = [toWorld(f, -60, -60), toWorld(f, 60, 60)]; }
+      this.view.normalToFit(this.skm.frame, pts); return;
+    }
+    const face = this.sel.find((s) => s.kind === 'face' && s.frame);
+    if (face && this.view.faces && this.view.bodyGeo) {
+      const { pos, tris } = this.view.bodyGeo; const pts = [];
+      for (const t2 of this.view.faces.faces[face.face].tris) for (let k = 0; k < 3; k++) { const vi = tris[t2 * 3 + k]; pts.push([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]]); }
+      this.view.normalToFit(face.frame, pts); return;
+    }
+    const skSel = this.sel.find((s) => s.kind === 'feat' && featureById(this.doc, s.id)?.type === 'sketch');
+    const pickSketch = (id) => { const fr = this.res.frames.get(id), sk = this.res.sketches.get(id); if (fr && sk) { const pts = sketchPts(sk, fr); this.view.normalToFit(fr, pts.length ? pts : bodyPts()); return true; } return false; };
+    if (skSel && pickSketch(skSel.id)) return;
     const fr = this.selFrame();
-    if (fr) { this.view.normalTo(fr); return; }
+    if (fr) { this.view.normalToFit(fr, bodyPts()); return; }
     const last = [...this.doc.features.slice(0, this.doc.rollback ?? this.doc.features.length)].reverse().find((f) => f.type === 'sketch' && this.res.frames.get(f.id));
-    if (last) this.view.normalTo(this.res.frames.get(last.id)); else this.view.setView('front');
+    if (last && pickSketch(last.id)) return;
+    this.view.setView('front'); setTimeout(() => this.zoomFit(), 0);
   }
   selFrame() {
     for (const s of this.sel) {

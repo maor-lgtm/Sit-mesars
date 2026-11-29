@@ -140,6 +140,20 @@ export class View {
       if (k >= 1) this.anim = null;
     };
   }
+  // מבט ניצב למסגרת + מירכוז וזום על אוסף נקודות (במבט החדש)
+  normalToFit(frame, points, animate = true, margin = 1.35) {
+    const q = this.quatFor(frame.n, frame.v);
+    if (!points || !points.length) { this.animateTo(q, null, null, animate); return; }
+    const inv = q.clone().invert();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, zc = 0;
+    const loc = points.map((p) => new THREE.Vector3(...p).applyQuaternion(inv));
+    for (const v of loc) { x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); zc += v.z; }
+    zc /= loc.length;
+    const c = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, zc).applyQuaternion(q);
+    const a = this.w / this.h;
+    const vh = Math.max((y1 - y0), (x1 - x0) / a, 2) * margin;
+    this.animateTo(q, [c.x, c.y, c.z], vh, animate);
+  }
   fit(box, animate = true) {
     // box: THREE.Box3
     if (!box || box.isEmpty()) box = new THREE.Box3(new THREE.Vector3(-60, -60, -60), new THREE.Vector3(60, 60, 60));
