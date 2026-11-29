@@ -1210,9 +1210,9 @@ class App {
     if (this.pm) {
       const box = this.pm.boxes && this.pm.boxes.find((b) => b.key === this.pm.active);
       accepts = box ? box.accepts : (this.pm.accepts || []);
-      let it = this.pickAt(ev, accepts);
-      // לא נמצא מה שהתיבה הפעילה מחפשת — מנסים את שאר התיבות
-      if (!it && this.pm.boxes && this.pm.boxes.length > 1) it = this.pickAt(ev, [...new Set(this.pm.boxes.flatMap((b) => b.accepts || []))]);
+      // בוחרים לפי כל התיבות יחד: קווים וצלעות קודמים לפאות, והבחירה מנותבת לתיבה המתאימה
+      const all = this.pm.boxes && this.pm.boxes.length > 1 ? [...new Set([...accepts, ...this.pm.boxes.flatMap((b) => b.accepts || [])])] : accepts;
+      let it = this.pickAt(ev, all);
       if (it) this.pmSelect(it);
       return;
     }
@@ -1396,6 +1396,10 @@ class App {
     let box = pm.boxes.find((b) => b.key === pm.active);
     if (!box) return false;
     let conv = box.convert ? box.convert(item) : item;
+    // אם התיבה הפעילה כבר מלאה ויש תיבה ריקה שמתאימה לפריט — הוא הולך לשם (למשל פאה ← פיצ'רים אחרי שנבחר קו כיוון)
+    if (conv && box.items.length) {
+      for (const b of pm.boxes) { if (b === box || b.items.length || !b.convert) continue; const c2 = b.convert(item); if (c2) { box = b; conv = c2; pm.active = b.key; break; } }
+    }
     if (!conv) {
       // ניתוב חכם: הפריט שייך לתיבה אחרת (למשל קו כיוון כשהתיבה הפעילה היא פיצ'רים)
       for (const b of pm.boxes) { if (b === box || !b.convert) continue; const c2 = b.convert(item); if (c2) { box = b; conv = c2; pm.active = b.key; break; } }
