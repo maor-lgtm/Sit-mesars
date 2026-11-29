@@ -825,7 +825,7 @@ class App {
       const consumed = this.res.consumed.has(f.id);
       const selected = selKeys.has('f:' + f.id) || hovKey === 'f:' + f.id;
       const pmShow = this.pm && this.pm.showSketch === f.id;
-      if (!selected && !pmShow && (consumed || f.hidden || !this.show.sketches)) continue;
+      if (!selected && !pmShow && !(this.pm && this.pm.showAllSketches) && (consumed || f.hidden || !this.show.sketches)) continue;
       const fr = this.res.frames.get(f.id); const sk = this.res.sketches.get(f.id); if (!fr || !sk) continue;
       const pos = [];
       for (const e of sk.entities) {
@@ -845,10 +845,10 @@ class App {
       if (s.kind === 'edge') hl.push({ kind: 'segs', pos: s.pos });
     }
     if (this.pm && this.pm.boxes) for (const b of this.pm.boxes) for (const it of b.items) {
-      if (it.kind === 'edge' && it.pos) hl.push({ kind: 'segs', pos: it.pos });
+      if ((it.kind === 'edge' || it.kind === 'dir') && it.pos) hl.push({ kind: 'segs', pos: it.pos });
     }
     if (this.hover && this.hover.kind === 'face') hl.push({ kind: 'face', face: this.hover.face, hover: true });
-    if (this.hover && this.hover.kind === 'edge') hl.push({ kind: 'segs', pos: this.hover.pos, hover: true });
+    if (this.hover && (this.hover.kind === 'edge' || this.hover.kind === 'skline')) hl.push({ kind: 'segs', pos: this.hover.pos, hover: true });
     if (this.measure) for (const m of this.measure.items) if (m.pos) hl.push({ kind: 'segs', pos: m.pos });
     if (!this.skm) this.setSelInfo(this.partSelInfo());
     v.highlight(hl);
@@ -1114,8 +1114,9 @@ class App {
   }
   pickAt(ev, accepts) {
     const v = this.view;
-    const tol = ev.type === 'touch' ? 16 : 9;
+    const tol = ev.type === 'touch' ? 22 : 14;
     const want = (k) => !accepts || accepts.includes(k);
+    if (accepts && accepts.includes('skline')) { const sl = this.pickSketchLine(ev.sx, ev.sy, tol); if (sl) return sl; }
     if (want('sketch')) { const s = this.pickSketch(ev.sx, ev.sy, tol); if (s) return { kind: 'feat', id: s }; }
     if (want('edge')) {
       const e = v.pickEdge(ev.sx, ev.sy, tol);
@@ -1159,6 +1160,28 @@ class App {
     const vv = v3.cross(n, u);
     const o = v3.mul(n, v3.dot(n, info.point));
     return { o, u, v: vv, n: [...n] };
+  }
+  // קו בסקיצה (גם קו מרכז) — לבחירת כיוון/ציר למערך
+  pickSketchLine(sx, sy, tol) {
+    let best = null, bd = tol;
+    for (const f of this.doc.features.slice(0, this.doc.rollback ?? this.doc.features.length)) {
+      if (f.type !== 'sketch' || f.suppressed) continue;
+      const fr = this.res.frames.get(f.id), sk = this.res.sketches.get(f.id); if (!fr || !sk) continue;
+      const consumed = this.res.consumed.has(f.id);
+      const shown = (!consumed && !f.hidden && this.show.sketches) || (this.pm && this.pm.showAllSketches);
+      if (!shown) continue;
+      for (const e of sk.entities) {
+        if (e.t !== 'line') continue;
+        const A = sk.pt(e.a), B = sk.pt(e.b);
+        const wa = toWorld(fr, A.x, A.y), wb = toWorld(fr, B.x, B.y);
+        const a = this.view.project(wa), b = this.view.project(wb);
+        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+        let tt2 = ((sx - a[0]) * dx + (sy - a[1]) * dy) / L2; tt2 = Math.max(0, Math.min(1, tt2));
+        const d = Math.hypot(sx - a[0] - tt2 * dx, sy - a[1] - tt2 * dy);
+        if (d < bd) { bd = d; best = { kind: 'skline', id: f.id, ent: e.id, a: wa, b: wb, pos: [...wa, ...wb], label: `${f.name} / ${e.cons ? t('centerline') : t('line')}` }; }
+      }
+    }
+    return best;
   }
   pickSketch(sx, sy, tol) {
     let best = null, bd = tol;
@@ -1211,7 +1234,7 @@ class App {
     if (this.pm) { const box = this.pm.boxes && this.pm.boxes.find((b) => b.key === this.pm.active); accepts = box ? box.accepts : (this.pm.accepts || []); }
     if (this.measure) accepts = ['edge', 'face'];
     const it = accepts.length ? this.pickAt(ev, accepts.filter((a) => a !== 'sketch')) : null;
-    const key = (x) => x ? x.kind + (x.face ?? '') + (x.seg ?? '') + (x.id ?? '') + (x.which ?? '') : '';
+    const key = (x) => x ? x.kind + (x.face ?? '') + (x.seg ?? '') + (x.id ?? '') + (x.which ?? '') + (x.ent ?? '') : '';
     if (key(it) !== key(this.hover)) { this.hover = it; this.refreshScene(); }
   }
   partContext(ev) {
@@ -1628,6 +1651,7 @@ class App {
   }
   // ---------- מערכים ומראה ----------
   dirConvert(it, circular) {
+    if (it.kind === 'skline') return { kind: 'dir', ent: it.ent, pos: it.pos, label: it.label, v: { kind: 'line', o: it.a, d: v3.sub(it.b, it.a), pt: v3.mul(v3.add(it.a, it.b), 0.5), skline: true } };
     if (it.kind === 'edge') {
       const e = it.edge;
       if (e.kind === 'line') return { kind: 'dir', seg: it.seg, pos: it.pos, label: this.itemLabel(it), axis: null, v: { kind: 'line', o: e.a, d: v3.sub(e.b, e.a), pt: edgePoint(e) } };
@@ -1656,13 +1680,13 @@ class App {
     const featsBox = this.featsBox(f, t('featsToPattern'));
     const lin = f.type === 'lpattern';
     const dirItem = (d) => (d.kind === 'axis' ? { kind: 'axis', axis: d.name } : { kind: 'dir', label: d.label || (getLang() === 'he' ? 'צלע' : 'Edge'), v: d });
-    const mkDirBox = (key, field) => ({ key, label: lin ? t('direction') : t('axis'), icon: 'refGeom', accepts: ['edge', 'face'], items: f[field] ? [dirItem(f[field])] : [], hint: lin ? t('selectDir') : t('selectAxis'),
+    const mkDirBox = (key, field) => ({ key, label: lin ? t('direction') : t('axis'), icon: 'refGeom', accepts: ['skline', 'edge', 'face'], items: f[field] ? [dirItem(f[field])] : [], hint: lin ? t('selectDir') : t('selectAxis'),
       convert: (it) => this.dirConvert(it, !lin), onChange: (items) => { const it = items[0]; f[field] = it ? (it.kind === 'axis' ? { kind: 'axis', name: it.axis } : { ...it.v, label: it.label }) : null; } });
     const d1 = mkDirBox('d1', lin ? 'dir' : 'axis');
     const d2 = lin ? mkDirBox('d2', 'dir2') : null;
     const axisBtns = (box, field) => h('div', { cls: 'prow axbtns' }, ...['x', 'y', 'z'].map((a) => h('button', { cls: 'btn sm' + (f[field]?.kind === 'axis' && f[field].name === a ? ' on' : ''), onclick: () => { f[field] = { kind: 'axis', name: a }; box.items = [{ kind: 'axis', axis: a }]; this.renderPM(); this.schedulePreview(); } }, t('axis' + a.toUpperCase()))));
     this.openPM({
-      title: t(f.type), icon: f.type, feat: f, boxes: [featsBox, d1, ...(d2 ? [d2] : [])], active: f.feats.length ? 'd1' : 'feats',
+      title: t(f.type), icon: f.type, feat: f, boxes: [featsBox, d1, ...(d2 ? [d2] : [])], active: f.feats.length ? 'd1' : 'feats', showAllSketches: true,
       render: () => [
         this.group(lin ? t('dir1') : t('parameters'), this.selBox(d1), axisBtns(d1, lin ? 'dir' : 'axis'),
           h('div', { cls: 'prow' }, h('button', { cls: 'btn sm', onclick: () => { f.rev = !f.rev; this.schedulePreview(); }, html: ICONS.reverse + ' ' + t('reverse') })),

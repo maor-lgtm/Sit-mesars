@@ -30,7 +30,7 @@ const S = {
   spacing: ['מרווח', 'Spacing'], instances: ['מופעים', 'Instances'], featsToPattern: ['פיצ\'רים למערך', 'Features to Pattern'], equalSpacing: ['מרווח שווה', 'Equal spacing'],
   mirrorPlane: ['פאה/מישור מראה', 'Mirror Face/Plane'], featsToMirror: ['פיצ\'רים לשיקוף', 'Features to Mirror'], refs: ['ייחוס', 'Reference'], offset: ['היסט', 'Offset distance'],
   flip: ['הפוך צד', 'Flip offset'], sides: ['מספר צלעות', 'Number of sides'], parameters: ['פרמטרים', 'Parameters'], direction: ['כיוון', 'Direction'],
-  selectDir: ['בחר צלע ישרה או ציר', 'Select a straight edge or axis'], selectAxis: ['בחר צלע מעגלית/ישרה או ציר', 'Select a circular/straight edge or axis'],
+  selectDir: ['בחר קו בסקיצה, צלע ישרה או ציר', 'Select a sketch line, straight edge or axis'], selectAxis: ['בחר קו מרכז בסקיצה, צלע מעגלית/ישרה או ציר', 'Select a sketch centerline, circular/straight edge or axis'],
   merge: ['מיזוג תוצאה', 'Merge result'], existingRel: ['יחסים קיימים', 'Existing Relations'], addRelations: ['הוספת יחסים', 'Add Relations'], selected: ['ישויות נבחרות', 'Selected Entities'],
   forConstruction: ['לבנייה', 'For construction'], properties: ['מאפיינים', 'Properties'], length: ['אורך', 'Length'], diameter: ['קוטר', 'Diameter'],
   horizontal: ['אופקי', 'Horizontal'], vertical: ['אנכי', 'Vertical'], coincident: ['מתלכד', 'Coincident'], midpoint: ['נקודת אמצע', 'Midpoint'], parallel: ['מקביל', 'Parallel'],

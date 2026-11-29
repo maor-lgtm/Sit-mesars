@@ -104,7 +104,7 @@ export function toSWMacro(doc, res) {
           else S.push(`  StdPlane(${{ x: 3, y: 2, z: 1 }[d.name]}).Select2 True, ${mark}`);
           return true;
         }
-        if (d.pt) { S.push(`  SelAt ${qs(d.face ? 'FACE' : 'EDGE')}, ${m(d.pt[0])}, ${m(d.pt[1])}, ${m(d.pt[2])}, True, ${mark}`); return true; }
+        if (d.pt) { S.push(`  SelAt ${qs(d.skline ? 'EXTSKETCHSEGMENT' : d.face ? 'FACE' : 'EDGE')}, ${m(d.pt[0])}, ${m(d.pt[1])}, ${m(d.pt[2])}, True, ${mark}`); return true; }
         return false;
       };
       const lin = f.type === 'lpattern';
