@@ -1289,7 +1289,7 @@ class App {
         let r = null;
         if (it.kind === 'std') r = { kind: 'std', which: it.which };
         else if (it.kind === 'feat' && featureById(this.doc, it.id)?.type === 'plane') r = { kind: 'feat', id: it.id };
-        else if (it.kind === 'face' && it.frame) r = { kind: 'frame', frame: it.frame };
+        else if (it.kind === 'face' && it.frame) { r = { kind: 'frame', frame: it.frame }; this.sel = [it]; }
         if (r) { this.closePM(); this.startSketch(r, pending); }
         return true;
       },
@@ -1299,7 +1299,16 @@ class App {
     this.refreshScene();
     this.setView('trimetric');
   }
+  // נקודות הפאה הנבחרת (למירכוז המבט כשנכנסים לסקיצה על גוף)
+  selFacePts() {
+    const face = this.sel.find((s) => s.kind === 'face');
+    if (!face || !this.view.faces || !this.view.bodyGeo) return null;
+    const { pos, tris } = this.view.bodyGeo; const pts = [];
+    for (const t2 of this.view.faces.faces[face.face].tris) for (let k = 0; k < 3; k++) { const vi = tris[t2 * 3 + k]; pts.push([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]]); }
+    return pts;
+  }
   startSketch(ref, pending) {
+    this._focusPts = this.selFacePts();
     this.wantPlanes = false;
     const feat = { id: this.newId(), type: 'sketch', name: this.newName('sketch'), ref, data: emptySketchData() };
     const idx = this.doc.rollback ?? this.doc.features.length;
@@ -1323,7 +1332,15 @@ class App {
     this.leftTab('tree');
     this.rebuildAll();
     this.pushView();
-    this.view.normalTo(frame, true, frame.o);
+    // מירכוז: סקיצה קיימת ← הישויות שלה; סקיצה חדשה על פאה ← הפאה; אחרת ← הגוף או סביב הראשית
+    let pts = [];
+    const skd = new Sketch(JSON.parse(JSON.stringify(feat.data)));
+    for (const e of skd.entities) if (!e.ref) for (const [x, y] of skd.polyline(e, 24)) pts.push(toWorld(frame, x, y));
+    if (!pts.length && this._focusPts) pts = this._focusPts;
+    if (!pts.length && this.view.bodyMesh) { const b = new THREE.Box3().setFromObject(this.view.bodyMesh); for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) pts.push([x, y, z]); }
+    if (!pts.length) pts = [toWorld(frame, -60, -60), toWorld(frame, 60, 60)];
+    this._focusPts = null;
+    this.view.normalToFit(frame, pts);
     setTimeout(() => { const bb = this.skm && this.skm.sk.bbox(); if (bb && this.skm) { /* שומרים את הזום הקיים */ } }, 0);
     this.skm.showProps();
   }
