@@ -14,7 +14,7 @@ const S = {
   line: ['קו', 'Line'], centerline: ['קו מרכז', 'Centerline'], rect: ['מלבן פינתי', 'Corner Rectangle'], crect: ['מלבן ממרכז', 'Center Rectangle'],
   circle: ['מעגל', 'Circle'], carc: ['קשת ממרכז', 'Centerpoint Arc'], arc3: ['קשת 3 נקודות', '3 Point Arc'], tarc: ['קשת משיקה', 'Tangent Arc'],
   slot: ['חריץ', 'Straight Slot'], polygon: ['מצולע', 'Polygon'], point: ['נקודה', 'Point'], skfillet: ['רדיוס בסקיצה', 'Sketch Fillet'],
-  trim: ['גזירה', 'Trim Entities'], construction: ['גאומטריית בנייה', 'Construction Geometry'], addRel: ['הוספת יחס', 'Add Relation'], delete: ['מחק', 'Delete'],
+  trim: ['גזירה', 'Trim Entities'], lskpattern: ['מערך קווי בסקיצה', 'Linear Sketch Pattern'], cskpattern: ['מערך מעגלי בסקיצה', 'Circular Sketch Pattern'], construction: ['גאומטריית בנייה', 'Construction Geometry'], addRel: ['הוספת יחס', 'Add Relation'], delete: ['מחק', 'Delete'],
   measure: ['מדידה', 'Measure'], mass: ['תכונות מסה', 'Mass Properties'], section: ['מבט חתך', 'Section View'],
   front: ['מישור קדמי', 'Front Plane'], top: ['מישור עליון', 'Top Plane'], right: ['מישור ימני', 'Right Plane'], origin: ['ראשית', 'Origin'],
   material: ['חומר', 'Material'], notSpecified: ['<לא הוגדר>', '<not specified>'], history: ['היסטוריה', 'History'], annotations: ['הערות', 'Annotations'],

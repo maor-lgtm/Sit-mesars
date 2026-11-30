@@ -155,6 +155,7 @@ class App {
         { k: 'slot', fn: () => this.skTool('slot') }, { k: 'polygon', fn: () => this.skTool('polygon') }, { k: 'point', fn: () => this.skTool('point') },
         { sep: 1 },
         { k: 'skfillet', fn: () => this.skTool('skfillet') }, { k: 'trim', fn: () => this.skTool('trim') },
+        { k: 'lskpattern', fn: () => this.skTool('lskpattern') }, { k: 'cskpattern', fn: () => this.skTool('cskpattern') },
         { k: 'construction', fn: () => this.skm && this.skm.toggleConstruction() }, { k: 'addRel', fn: () => this.skm && this.skm.showProps(true) },
       ],
       evaluate: [{ k: 'measure', fn: () => this.cmdMeasure(), big: 1 }, { k: 'mass', fn: () => this.cmdMass(), big: 1 }, { k: 'section', fn: () => this.cmdSection(), big: 1 }],

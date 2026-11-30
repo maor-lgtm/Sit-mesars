@@ -23,7 +23,7 @@ export class Sketcher {
     this.undoStack = []; this.redoStack = [];
     this.dirty = false;
     this.preview = null;
-    this.toolOpts = { sides: 6, fr: 5, cons: false };
+    this.toolOpts = { sides: 6, fr: 5, cons: false, lpN: 3, lpS: 20, lpA: 0, lp2: false, lpN2: 2, lpS2: 20, lpA2: 90, cpN: 6, cpAng: 360, cpEq: true, cpCenter: 'O' };
     this.sk.solve(); this.sk.analyze();
   }
 
@@ -54,7 +54,8 @@ export class Sketcher {
     this.cancelTool();
     this.tool = name;
     this.ts = {};
-    this.sel.clear();
+    if (!['lskpattern', 'cskpattern'].includes(name)) this.sel.clear();
+    if (name === 'cskpattern' && !this.toolOpts.cpCenter) this.toolOpts.cpCenter = 'O';
     if (name) this.showToolPM(); else this.showProps();
     this.app.renderCmd();
     this.hint();
@@ -79,6 +80,8 @@ export class Sketcher {
       smartDim: t('placeDim'),
       skfillet: he ? 'הקש על פינה (נקודה בין שני קווים)' : 'Tap a corner between two lines',
       trim: he ? 'הקש על קטע של ישות כדי לגזור אותו' : 'Tap the segment to trim',
+      lskpattern: he ? 'בחר ישויות, קבע מספר עותקים, מרווח וזווית, ואשר ✓' : 'Select entities, set instances, spacing and angle, then ✓',
+      cskpattern: he ? 'בחר ישויות ומרכז (ברירת מחדל: הראשית), קבע מספר עותקים, ואשר ✓' : 'Select entities and a center (default: origin), set instances, then ✓',
     };
     this.app.setMsg(this.tool ? H[this.tool] || '' : '');
   }
@@ -578,6 +581,75 @@ export class Sketcher {
     void oldId; void newId; void oldB;
   }
 
+  // ---------- מערכים בסקיצה ----------
+  patternSelTap(ev) {
+    const p = this.local(ev); if (!p) return;
+    if (this.tool === 'cskpattern' && this.ts.pickCenter) {
+      const pid = this.sk.pickPoint(p[0], p[1], this.tol);
+      if (pid) { this.toolOpts.cpCenter = pid; this.ts.pickCenter = false; this.app.renderPM(); this.hint(); this.draw(); }
+      return;
+    }
+    const eid = this.sk.pickEntity(p[0], p[1], this.tol);
+    if (!eid) return;
+    const k = 'e:' + eid; if (this.sel.has(k)) this.sel.delete(k); else this.sel.add(k);
+    this.app.renderPM(); this.draw();
+  }
+  tap_lskpattern(ev) { this.patternSelTap(ev); }
+  tap_cskpattern(ev) { this.patternSelTap(ev); }
+  patternTransforms() {
+    const o = this.toolOpts; const T = [];
+    if (this.tool === 'lskpattern') {
+      const a1 = (o.lpA * Math.PI) / 180, a2 = (o.lpA2 * Math.PI) / 180;
+      const n1 = Math.max(1, o.lpN | 0), n2 = o.lp2 ? Math.max(1, o.lpN2 | 0) : 1;
+      for (let i = 0; i < n1; i++) for (let j = 0; j < n2; j++) {
+        if (!i && !j) continue;
+        const dx = i * o.lpS * Math.cos(a1) + j * o.lpS2 * Math.cos(a2), dy = i * o.lpS * Math.sin(a1) + j * o.lpS2 * Math.sin(a2);
+        T.push({ f: (x, y) => [x + dx, y + dy], rot: false });
+      }
+    } else if (this.tool === 'cskpattern') {
+      const c = this.sk.pt(o.cpCenter) || this.sk.pt('O');
+      const n = Math.max(2, o.cpN | 0); const tot = (o.cpAng * Math.PI) / 180;
+      const full = Math.abs(o.cpAng - 360) < 1e-6;
+      const step = o.cpEq ? (full ? tot / n : tot / (n - 1)) : tot;
+      for (let k = 1; k < n; k++) {
+        const a = step * k, cs = Math.cos(a), sn = Math.sin(a);
+        T.push({ f: (x, y) => [c.x + (x - c.x) * cs - (y - c.y) * sn, c.y + (x - c.x) * sn + (y - c.y) * cs], rot: true });
+      }
+    }
+    return T;
+  }
+  applySketchPattern() {
+    const sk = this.sk;
+    const ents = this.selEnts().filter((e) => e.t !== 'point' && !e.ref);
+    if (!ents.length) { this.app.toast(getLang() === 'he' ? 'לא נבחרו ישויות' : 'No entities selected'); return; }
+    const T = this.patternTransforms(); if (!T.length) return;
+    this.push();
+    const entIds = new Set(ents.map((e) => e.id));
+    const ptIds = new Set(); ents.forEach((e) => sk.entPoints(e).forEach((p) => ptIds.add(p)));
+    // יחסים פנימיים לקבוצה (שאינם מידות) עוברים לעותקים; אופקי/אנכי לא עוברים בסיבוב
+    const internal = sk.cons.filter((c) => { if (isDim(c)) return false; const r = sk.consRefs(c); return r.ents.every((x) => entIds.has(x)) && r.pts.every((x) => ptIds.has(x) && x !== 'O'); });
+    for (const tr of T) {
+      const pm = new Map(), em = new Map();
+      for (const pid of ptIds) { const q = sk.pt(pid); const [x, y] = tr.f(q.x, q.y); pm.set(pid, sk.addPoint(x, y)); }
+      for (const e of ents) {
+        const ne = { ...e }; delete ne.id;
+        for (const k of ['a', 'b', 'c', 'p']) if (ne[k] !== undefined) ne[k] = pm.get(ne[k]);
+        const nid = sk.addEntity(ne); em.set(e.id, nid);
+        if (e.t === 'circle' || e.t === 'arc') sk.addCons({ t: 'equal', e1: e.id, e2: nid, kind: 'rad' });
+        if (e.t === 'line' && !tr.rot) sk.addCons({ t: 'equal', e1: e.id, e2: nid, kind: 'len' });
+      }
+      for (const c of internal) {
+        if (tr.rot && ['horizontal', 'vertical', 'horizontalPts', 'verticalPts'].includes(c.t)) continue;
+        const nc = { ...c }; delete nc.id;
+        for (const k of ['a', 'b', 'p']) if (nc[k] !== undefined) nc[k] = pm.get(nc[k]);
+        for (const k of ['l', 'l1', 'l2', 'e', 'e1', 'e2']) if (nc[k] !== undefined) nc[k] = em.get(nc[k]);
+        sk.addCons(nc);
+      }
+    }
+    this.sel.clear();
+    this.commit();
+    this.app.toast((getLang() === 'he' ? 'נוצרו ' : 'Created ') + T.length + (getLang() === 'he' ? ' עותקים' : ' copies'));
+  }
   // ---------- מידה חכמה ----------
   tap_smartDim(ev) {
     const p = this.local(ev); if (!p) return;
@@ -932,6 +1004,16 @@ export class Sketcher {
     if (this.app.show.dims) for (const c of sk.cons) if (isDim(c)) this.drawDim(c, false);
     if (this.app.show.relations) this.drawRelations();
     // תצוגה מקדימה
+    if (this.tool === 'lskpattern' || this.tool === 'cskpattern') {
+      const G = [];
+      const ents = this.selEnts().filter((e) => e.t !== 'point');
+      for (const tr of this.patternTransforms()) for (const e of ents) {
+        const pl = sk.polyline(e, 64).map(([x, y]) => tr.f(x, y));
+        for (let i = 0; i < pl.length - 1; i++) G.push(...this.W(...pl[i]), ...this.W(...pl[i + 1]));
+      }
+      if (G.length) v.groups.active.add(v.segs(G, 0x8b5cf6, 1.8, { dashed: true, dash: 6, gap: 3, order: 5 }));
+      if (this.tool === 'cskpattern') { const c = sk.pt(this.toolOpts.cpCenter) || sk.pt('O'); v.label('sk:cpc', '', this.W(c.x, c.y), 'lbl snap pt sel'); }
+    }
     const pv = this.preview;
     if (pv && this.tool) {
       const P = [];
@@ -1013,6 +1095,7 @@ export class Sketcher {
       if (c.l) { base = mid(sk, sk.ent(c.l)); key = c.l; }
       else if (c.l1) { base = mid(sk, sk.ent(c.l1)); key = c.l1; }
       else if (c.p) { const p = sk.pt(c.p); base = [p.x, p.y]; key = c.p; }
+      else if (c.t === 'equal' && c.e2) { base = mid(sk, sk.ent(c.e2)); key = c.e2; }
       else if (c.e1) { base = mid(sk, sk.ent(c.e1)); key = c.e1; }
       else if (c.a) { const p = sk.pt(c.a); base = [p.x, p.y]; key = c.a; }
       if (!base) continue;
@@ -1024,7 +1107,7 @@ export class Sketcher {
         el.addEventListener('pointerup', (e) => { e.stopPropagation(); const k = 'c:' + c.id; if (this.sel.has(k)) this.sel.delete(k); else this.sel.add(k); this.draw(); this.showProps(); });
       });
       if (c.l2 && !['angle'].includes(c.t)) { const q2 = place(c.l2, mid(sk, sk.ent(c.l2))); v.label('sk:r2:' + c.id, g, this.W(q2[0], q2[1]), 'lbl rel' + (sel ? ' sel' : '')); }
-      if (c.e2 && c.t !== 'tangentLC') { const e = sk.ent(c.e2); const pl = sk.polyline(e, 8); const m = pl[Math.floor(pl.length / 4)]; const q2 = place(c.e2, m); v.label('sk:r2:' + c.id, g, this.W(q2[0], q2[1]), 'lbl rel' + (sel ? ' sel' : '')); }
+      if (c.e2 && c.t !== 'tangentLC' && c.t !== 'equal') { const e = sk.ent(c.e2); const pl = sk.polyline(e, 8); const m = pl[Math.floor(pl.length / 4)]; const q2 = place(c.e2, m); v.label('sk:r2:' + c.id, g, this.W(q2[0], q2[1]), 'lbl rel' + (sel ? ' sel' : '')); }
     }
   }
 
@@ -1034,15 +1117,31 @@ export class Sketcher {
     const tool = this.tool;
     app.openPM({
       title: t(tool), icon: tool, sketch: true, noOk: false, flyout: false,
-      onOk: () => { this.setTool(null); return false; },
+      onOk: () => { if (['lskpattern', 'cskpattern'].includes(tool)) this.applySketchPattern(); this.setTool(null); return false; },
       onCancel: () => { this.cancelTool(); this.tool = null; this.app.renderCmd(); this.draw(); },
       msg: null,
       render: () => {
         const out = [];
+        const o = this.toolOpts; const he = getLang() === 'he';
+        const redraw = (fn) => (v) => { fn(v); this.draw(); };
+        if (tool === 'lskpattern' || tool === 'cskpattern') {
+          const n = this.selEnts().filter((e) => e.t !== 'point').length;
+          out.push(app.group(he ? 'ישויות לשכפול' : 'Entities to Pattern', h('div', { cls: 'sb-empty', dir: 'auto' }, n ? `${n} ${he ? 'ישויות נבחרו' : 'entities selected'}` : (he ? 'הקש על ישויות בסקיצה כדי לבחור' : 'Tap sketch entities to select them'))));
+        }
+        if (tool === 'lskpattern') {
+          out.push(app.group(t('dir1'), app.num(t('instances'), o.lpN, redraw((v) => (o.lpN = v)), { unit: '', min: 1, int: true }), app.num(t('spacing'), o.lpS, redraw((v) => (o.lpS = v)), { icon: 'smartDim' }), app.num(t('angle'), o.lpA, redraw((v) => (o.lpA = v)), { unit: '°', step: 15 })));
+          out.push(app.group(t('dir2'), app.check(t('dir2'), o.lp2, (v) => { o.lp2 = v; this.draw(); app.renderPM(); }),
+            o.lp2 ? [app.num(t('instances'), o.lpN2, redraw((v) => (o.lpN2 = v)), { unit: '', min: 1, int: true }), app.num(t('spacing'), o.lpS2, redraw((v) => (o.lpS2 = v)), {}), app.num(t('angle'), o.lpA2, redraw((v) => (o.lpA2 = v)), { unit: '°', step: 15 })] : null));
+        }
+        if (tool === 'cskpattern') {
+          const cname = o.cpCenter === 'O' ? t('origin') : t('point') + ' ' + o.cpCenter.slice(1);
+          out.push(app.group(he ? 'מרכז' : 'Center', h('div', { cls: 'prow' }, h('span', { cls: 'sb-i', dir: 'auto' }, cname),
+            h('button', { cls: 'btn sm' + (this.ts.pickCenter ? ' on' : ''), onclick: () => { this.ts.pickCenter = !this.ts.pickCenter; app.renderPM(); this.app.setMsg(he ? 'הקש על נקודה שתהיה המרכז' : 'Tap a point to use as the center'); } }, he ? 'בחר נקודה' : 'Pick point'))));
+          out.push(app.group(t('parameters'), app.num(t('instances'), o.cpN, redraw((v) => (o.cpN = v)), { unit: '', min: 2, int: true }), app.num(t('angle'), o.cpAng, redraw((v) => (o.cpAng = v)), { unit: '°', min: 1, max: 360, step: 15 }), app.check(t('equalSpacing'), o.cpEq, (v) => { o.cpEq = v; this.draw(); })));
+        }
         if (tool === 'polygon') out.push(app.group(t('parameters'), app.num(t('sides'), this.toolOpts.sides, (v) => (this.toolOpts.sides = v), { unit: '', min: 3, max: 40, int: true })));
         if (tool === 'skfillet') out.push(app.group(t('parameters'), app.num(t('radius'), this.toolOpts.fr, (v) => (this.toolOpts.fr = v), { min: 0.01, icon: 'skfillet', step: 0.5 })));
         if (['line', 'rect', 'crect', 'circle', 'carc', 'arc3', 'tarc', 'slot', 'polygon'].includes(tool)) out.push(app.group(t('properties'), app.check(t('forConstruction'), this.toolOpts.cons, (v) => (this.toolOpts.cons = v))));
-        out.push(h('div', { cls: 'pm-msg', dir: 'auto' }, app.$msg || ''));
         return out;
       },
     });
