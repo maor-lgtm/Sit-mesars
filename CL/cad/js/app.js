@@ -1405,8 +1405,9 @@ class App {
       for (const b of pm.boxes) { if (b === box || !b.convert) continue; const c2 = b.convert(item); if (c2) { box = b; conv = c2; pm.active = b.key; break; } }
       if (!conv) return true;
     }
-    const same = (a) => JSON.stringify([a.kind, a.id, a.which, a.seg, a.face, a.axis]) === JSON.stringify([conv.kind, conv.id, conv.which, conv.seg, conv.face, conv.axis]);
-    const i = box.items.findIndex(same);
+    const sig = (a) => JSON.stringify([a.kind, a.id, a.which, a.seg, a.face, a.axis, a.ent, a.label]);
+    const i = box.multi ? box.items.findIndex((a) => sig(a) === sig(conv)) : -1;
+    // בתיבת בחירה יחידה (כיוון/ציר/מישור) הקשה תמיד מחליפה — לא מוחקת
     if (i >= 0) box.items.splice(i, 1);
     else if (box.multi) box.items.push(conv); else box.items = [conv];
     if (box.onChange) box.onChange(box.items);
@@ -1695,16 +1696,30 @@ class App {
   cmdPattern(type) {
     if (this.skm) this.exitSketch(true);
     const seeds = this.sel.filter((s) => s.kind === 'feat' && !['sketch', 'plane'].includes(featureById(this.doc, s.id)?.type)).map((s) => s.id);
+    // קו שצויר זה עתה (סקיצה נבחרת או האחרונה עם קו בודד/קו מרכז) משמש אוטומטית ככיוון/ציר
+    let lineDir = null;
+    const cand = [...this.sel.filter((s) => s.kind === 'feat').map((s) => s.id), this.lastSketch].filter(Boolean);
+    for (const id of cand) {
+      const sf = featureById(this.doc, id); if (!sf || sf.type !== 'sketch') continue;
+      const sk = this.res.sketches.get(id), fr = this.res.frames.get(id); if (!sk || !fr) continue;
+      const lines = sk.entities.filter((e) => e.t === 'line' && !e.ref);
+      if (!lines.length || this.res.consumed.has(id)) continue;
+      const e = lines.find((x) => x.cons) || lines[0];
+      const A = sk.pt(e.a), B = sk.pt(e.b); const a = toWorld(fr, A.x, A.y), b2 = toWorld(fr, B.x, B.y);
+      lineDir = { kind: 'line', o: a, d: v3.sub(b2, a), pt: v3.mul(v3.add(a, b2), 0.5), skline: true, label: `${sf.name} / ${e.cons ? t('centerline') : t('line')}` };
+      break;
+    }
     const f = type === 'lpattern'
-      ? { id: this.newId(), type, name: this.newName(type), feats: seeds, dir: { kind: 'axis', name: 'x' }, spacing: 20, count: 3, rev: false, dir2on: false, dir2: { kind: 'axis', name: 'z' }, spacing2: 20, count2: 2, rev2: false }
-      : { id: this.newId(), type, name: this.newName(type), feats: seeds, axis: { kind: 'axis', name: 'y' }, angle: 360, count: 4, equal: true, rev: false };
+      ? { id: this.newId(), type, name: this.newName(type), feats: seeds, dir: lineDir || { kind: 'axis', name: 'x' }, spacing: 20, count: 3, rev: false, dir2on: false, dir2: { kind: 'axis', name: 'z' }, spacing2: 20, count2: 2, rev2: false }
+      : { id: this.newId(), type, name: this.newName(type), feats: seeds, axis: lineDir || { kind: 'axis', name: 'y' }, angle: 360, count: 4, equal: true, rev: false };
+    if (lineDir) this.toast((getLang() === 'he' ? 'הכיוון נקבע לפי הקו: ' : 'Direction set from line: ') + lineDir.label, 2500);
     this.patternPM(f, true);
   }
   patternPM(f, isNew) {
     const insertIdx = isNew ? (this.doc.rollback ?? this.doc.features.length) : this.doc.features.findIndex((x) => x.id === f.id);
     const featsBox = this.featsBox(f, t('featsToPattern')); featsBox.autoNext = 'd1';
     const lin = f.type === 'lpattern';
-    const dirItem = (d) => (d.kind === 'axis' ? { kind: 'axis', axis: d.name } : { kind: 'dir', label: d.label || (getLang() === 'he' ? 'צלע' : 'Edge'), v: d });
+    const dirItem = (d) => (d.kind === 'axis' ? { kind: 'axis', axis: d.name } : { kind: 'dir', label: d.label || (getLang() === 'he' ? 'צלע' : 'Edge'), v: d, pos: d.o && d.d ? [...d.o, ...v3.add(d.o, d.d)] : undefined });
     const mkDirBox = (key, field) => ({ key, label: lin ? t('direction') : t('axis'), icon: 'refGeom', accepts: ['skline', 'edge', 'face'], items: f[field] ? [dirItem(f[field])] : [], hint: lin ? t('selectDir') : t('selectAxis'),
       convert: (it) => this.dirConvert(it, !lin), onChange: (items) => { const it = items[0]; f[field] = it ? (it.kind === 'axis' ? { kind: 'axis', name: it.axis } : { ...it.v, label: it.label }) : null; } });
     const d1 = mkDirBox('d1', lin ? 'dir' : 'axis');

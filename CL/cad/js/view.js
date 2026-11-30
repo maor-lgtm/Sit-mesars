@@ -294,7 +294,7 @@ export class View {
     if (this.mode === 'drag') { this.emit('drag', ev); return; }
     if (this.mode === 'pending') {
       const moved = Math.hypot(ev.sx - p.sx, ev.sy - p.sy);
-      const thr = p.type === 'touch' ? 9 : 5;
+      const thr = p.type === 'touch' ? 10 : p.type === 'pen' ? 9 : 5;
       if (moved > thr) {
         clearTimeout(this.lpTimer);
         if (p.right) { this.mode = 'rotate'; this.rotate(ev.sx - p.sx, ev.sy - p.sy); return; }
