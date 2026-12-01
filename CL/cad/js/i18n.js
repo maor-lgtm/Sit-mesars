@@ -3,7 +3,7 @@ const S = {
   appName: ['PadCAD', 'PadCAD'],
   file: ['קובץ', 'File'], edit: ['עריכה', 'Edit'], viewMenu: ['תצוגה', 'View'], insert: ['הוספה', 'Insert'], tools: ['כלים', 'Tools'], help: ['עזרה', 'Help'],
   new: ['חדש', 'New'], open: ['פתח', 'Open'], save: ['שמור', 'Save'], saveAs: ['שמור בשם…', 'Save As…'],
-  exportStl: ['ייצוא STL (להדפסה)', 'Export STL'], exportFile: ['ייצוא קובץ חלק', 'Export part file'], importFile: ['ייבוא קובץ חלק', 'Import part file'],
+  exportStl: ['ייצוא STL (להדפסה)', 'Export STL'], exportFile: ['ייצוא קובץ חלק', 'Export part file'], importFile: ['פתיחת קובץ (STEP / STL / DXF / PadCAD)', 'Import (STEP / STL / DXF / PadCAD)'],
   screenshot: ['צילום מסך (PNG)', 'Screenshot (PNG)'], undo: ['בטל', 'Undo'], redo: ['בצע שוב', 'Redo'], rebuild: ['בנה מחדש', 'Rebuild'], options: ['אפשרויות', 'Options'],
   tabFeatures: ['פיצ\'רים', 'Features'], tabSketch: ['סקיצה', 'Sketch'], tabEvaluate: ['הערכה', 'Evaluate'],
   extrude: ['בליטה בשיחול', 'Extruded Boss/Base'], revolve: ['בליטה בסיבוב', 'Revolved Boss/Base'],
@@ -81,6 +81,7 @@ const S = {
   expSw: ['מאקרו SolidWorks ‏(.swb) — בונה את החלק מחדש בסוליד עם עץ פיצ\'רים, סקיצות, יחסים ומידות', 'SolidWorks macro (.swb) — rebuilds the part natively with feature tree, sketches, relations and dimensions'],
   swNote: ['מאקרו: ב-SolidWorks ← Tools ← Macro ← Run ← בוחרים את קובץ ה-swb. נוצר חלק חדש ונבנה אוטומטית.', 'Macro: in SolidWorks → Tools → Macro → Run… → pick the .swb file. A new part is created and rebuilt automatically.'],
   unitsLbl: ['יחידות', 'Units'], dateLbl: ['תאריך', 'Date'], view: ['מבט', 'View'], state: ['מצב', 'Status'],
+  n_import: ['מיובא', 'Imported'], errNotSolid: ['הגוף המיובא לא סגור (לא אטום)', 'Imported body is not watertight'],
 };
 
 let lang = 'en';

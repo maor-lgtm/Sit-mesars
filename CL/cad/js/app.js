@@ -1,12 +1,13 @@
 // האפליקציה: ממשק בסגנון SolidWorks — מנהל פקודות, עץ פיצ'רים, מנהל מאפיינים, אזור גרפיקה
 import * as THREE from 'three';
-import { initKernel, rebuild, freeResult, newDoc, STD, refFrame, featureById, massProps, toSTL, edgeFromSegments, MATERIALS, v3, toWorld, M } from './model.js';
+import { weldMesh, initKernel, rebuild, freeResult, newDoc, STD, refFrame, featureById, massProps, toSTL, edgeFromSegments, MATERIALS, v3, toWorld, M } from './model.js';
 import { Sketch, emptySketchData, isDim } from './sketch.js';
 import { View } from './view.js';
 import { Sketcher } from './sketcher.js';
 import { t, tt, getLang, setLang } from './i18n.js';
 import { icon, ICONS, installIconDefs } from './icons.js';
 import { toSWMacro, edgePoint } from './swmacro.js';
+import { parseSTL, readCAD, parseDXF } from './importers.js';
 import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE, holeCallout, table } from './export.js';
 import { dimText } from './dimgeom.js';
 
@@ -14,7 +15,7 @@ import { $, h, evalNum } from './util.js';
 import { VERSION } from './version.js';
 const fmt = (x, d = 2) => { const v = Math.abs(x) < 1e-9 ? 0 : x; return (+v.toFixed(d)).toString(); };
 
-const FEAT_ICON = { sketch: 'sketch', extrude: 'extrude', cut: 'cut', revolve: 'revolve', revcut: 'revcut', fillet: 'fillet', chamfer: 'chamfer', lpattern: 'lpattern', cpattern: 'cpattern', mirror: 'mirror', plane: 'plane' };
+const FEAT_ICON = { import: 'part', sketch: 'sketch', extrude: 'extrude', cut: 'cut', revolve: 'revolve', revcut: 'revcut', fillet: 'fillet', chamfer: 'chamfer', lpattern: 'lpattern', cpattern: 'cpattern', mirror: 'mirror', plane: 'plane' };
 const featKey = (f) => (f.type === 'extrude' ? (f.op === 'cut' ? 'cut' : 'extrude') : f.type === 'revolve' ? (f.op === 'cut' ? 'revcut' : 'revolve') : f.type);
 
 class App {
@@ -395,7 +396,7 @@ class App {
         e.name = this.doc.name; e.t = Date.now();
         if (!e.thumb || this._wantThumb) { e.thumb = this.view.snapshot(); this._wantThumb = false; }
         localStorage.setItem('padcad.docs', JSON.stringify(list));
-      } catch (err) { console.warn(err); }
+      } catch (err) { console.warn(err); if (!this._quotaWarned) { this._quotaWarned = true; this.toast(getLang() === 'he' ? 'הקובץ גדול מדי לשמירה אוטומטית באייפד — שמור אותו דרך File ← Export part file' : 'File too large for auto-save — use File → Export part file', 6000); } }
     }, 400);
     this.updateTitle();
   }
@@ -551,6 +552,7 @@ class App {
         case 'lpattern': type = t('lpattern'); det = `${(f.feats || []).map(skName).join(', ')} · ${t('dir1')}: ${f.count} × ${fmt(f.spacing)} mm${f.dir2on ? ` · ${t('dir2')}: ${f.count2} × ${fmt(f.spacing2)} mm` : ''}`; break;
         case 'cpattern': type = t('cpattern'); det = `${(f.feats || []).map(skName).join(', ')} · ${f.count} × ${fmt(f.angle)}°${f.equal !== false ? ' (' + t('equalSpacing') + ')' : ''}`; break;
         case 'mirror': type = t('mirror'); det = `${(f.feats || []).map(skName).join(', ')} · ${t('mirrorPlane')}: ${this.refName(f.plane)}`; break;
+        case 'import': type = he ? 'גוף מיובא' : 'Imported body'; det = `${(f.nTri || 0).toLocaleString()} ${he ? 'משולשים' : 'triangles'}`; break;
         case 'plane': type = t('plane'); det = `${t('refs')}: ${this.refName(f.ref)} · ${t('offset')}: ${fmt(f.offset)} mm`; break;
       }
       rows.push([String(++i), f.name, type, det]);
@@ -692,12 +694,68 @@ class App {
     this.saveBlob(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' }), this.doc.name + '.padcad.json');
   }
   importFile() {
-    const inp = h('input', { type: 'file', accept: '.json,.padcad,application/json' });
+    // בלי accept — כדי שבאייפד יהיה אפשר לבחור גם STEP/STL/DXF
+    const inp = h('input', { type: 'file' });
     inp.onchange = async () => {
       const f = inp.files[0]; if (!f) return;
-      try { const d = JSON.parse(await f.text()); if (!d.features) throw new Error('bad'); d._id = 'd' + Date.now().toString(36); this.setDoc(d, true); } catch (e) { this.toast('Invalid file'); }
+      const ext = (f.name.split('.').pop() || '').toLowerCase();
+      const base = f.name.replace(/\.[^.]+$/, '');
+      const he = getLang() === 'he';
+      try {
+        if (ext === 'json' || ext === 'padcad') {
+          const d = JSON.parse(await f.text()); if (!d.features) throw new Error('bad'); d._id = 'd' + Date.now().toString(36); this.setDoc(d, true); return;
+        }
+        if (ext === 'dxf') { this.importDXF(await f.text(), base); return; }
+        if (['stl', 'step', 'stp', 'iges', 'igs'].includes(ext)) {
+          this.toast(he ? 'טוען ' + f.name + '…' : 'Loading ' + f.name + '…', 2500);
+          await new Promise((r) => setTimeout(r, 30));
+          const buf = await f.arrayBuffer();
+          const meshes = ext === 'stl' ? parseSTL(buf) : await readCAD(buf, ext);
+          this.importBody(meshes, base);
+          return;
+        }
+        this.toast(he ? 'סוג קובץ לא נתמך: ' + ext : 'Unsupported file type: ' + ext, 3500);
+      } catch (e) { console.error(e); this.toast((he ? 'שגיאה בפתיחת הקובץ: ' : 'Could not open file: ') + e.message, 5000); }
     };
     inp.click();
+  }
+  importBody(meshes, base) {
+    const he = getLang() === 'he';
+    if (this.skm) this.exitSketch(true);
+    const parts = meshes.map((m) => weldMesh(m.pos, m.idx));
+    const nTri = parts.reduce((a, p) => a + p.nTri, 0);
+    this.pushUndo();
+    if (!this.doc.features.length && /^(Part|חלק)\d+$/.test(this.doc.name)) this.doc.name = base;
+    const f = { id: this.newId(), type: 'import', name: base || this.newName('import'), parts: parts.map(({ v, t: tt }) => ({ v, t: tt })), nTri };
+    this.insertFeature(f);
+    this.rebuildAll(); this.saveCur();
+    const err = this.res.errors.get(f.id);
+    if (err) this.toast(he ? 'הקובץ נפתח, אבל הגוף לא סגור (לא אטום) — אפשר לצפות בו אך לא תמיד לחתוך בו' : 'Opened, but the body is not watertight — viewing works, cutting may not', 6000);
+    else this.toast((he ? 'יובא: ' : 'Imported: ') + f.name + ` (${nTri.toLocaleString()} ${he ? 'משולשים' : 'triangles'})`, 3000);
+    this.view.setView('iso', false); this.zoomFit();
+  }
+  importDXF(text, base) {
+    const he = getLang() === 'he';
+    const d = parseDXF(text);
+    const n = d.lines.length + d.circles.length + d.arcs.length + d.points.length;
+    if (!n) { this.toast(he ? 'לא נמצאו קווים בקובץ ה-DXF' : 'No geometry found in the DXF', 4000); return; }
+    if (this.skm) this.exitSketch(true);
+    const ref = this.selPlaneRef() || { kind: 'std', which: 'front' };
+    const sk = new Sketch(emptySketchData());
+    const pts = new Map();
+    const P = (x, y) => { const k = Math.round(x * 1e5) + ',' + Math.round(y * 1e5); let id = pts.get(k); if (!id) { id = Math.hypot(x, y) < 1e-7 ? 'O' : sk.addPoint(x, y); pts.set(k, id); } return id; };
+    for (const l of d.lines) { const [x1, y1, x2, y2] = l; if (Math.hypot(x2 - x1, y2 - y1) > 1e-7) sk.addLine(P(x1, y1), P(x2, y2), !!l.cons); }
+    for (const c of d.circles) sk.addCircle(P(c[0], c[1]), c[2], !!c.cons);
+    for (const a of d.arcs) { const [cx, cy, r, a1, a2] = a; sk.addArc(P(cx, cy), P(cx + r * Math.cos(a1), cy + r * Math.sin(a1)), P(cx + r * Math.cos(a2), cy + r * Math.sin(a2)), !!a.cons); }
+    for (const [x, y] of d.points) sk.addPointEnt(P(x, y));
+    sk.analyze();
+    this.pushUndo();
+    const f = { id: this.newId(), type: 'sketch', name: base || this.newName('sketch'), ref, data: sk.data, status: sk.status.state };
+    this.insertFeature(f);
+    this.sel = [{ kind: 'feat', id: f.id }]; this.lastSketch = f.id;
+    this.rebuildAll(); this.saveCur();
+    this.toast((he ? 'יובאה סקיצה: ' : 'Sketch imported: ') + f.name + ` (${n} ${he ? 'ישויות' : 'entities'}) — ${he ? 'אפשר לעשות לה Extrude' : 'ready to Extrude'}`, 4000);
+    this.normalToSel();
   }
   exportPNG() { this.view.screenshot().toBlob((b) => this.saveBlob(b, this.doc.name + '.png'), 'image/png'); }
 
@@ -1004,7 +1062,7 @@ class App {
     fl.append(head, body);
   }
   errText(code) {
-    const map = { noProfile: 'errNoProfile', openProfile: 'errOpenProfile', noAxis: 'errNoAxis', edgeMissing: 'errEdgeMissing', flatEdge: 'errFlatEdge', noSeed: 'errNoSeed', noDir: 'errNoDir', noPlane: 'errNoPlane', missingRef: 'errMissingRef', missingSketch: 'errMissingSketch', noBody: 'errNoBody', noEdges: 'errNoEdges' };
+    const map = { noProfile: 'errNoProfile', openProfile: 'errOpenProfile', noAxis: 'errNoAxis', edgeMissing: 'errEdgeMissing', flatEdge: 'errFlatEdge', noSeed: 'errNoSeed', noDir: 'errNoDir', noPlane: 'errNoPlane', missingRef: 'errMissingRef', missingSketch: 'errMissingSketch', noBody: 'errNoBody', noEdges: 'errNoEdges', notSolid: 'errNotSolid' };
     return map[code] ? t(map[code]) : t('errGeneric') + ': ' + code;
   }
   materialMenu(row) {

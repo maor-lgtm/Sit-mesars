@@ -343,7 +343,17 @@ export function rebuild(doc, opts = {}) {
         continue;
       }
       let ftools = [];
-      if (f.type === 'extrude' || f.type === 'revolve') {
+      if (f.type === 'import') {
+        // גוף מיובא (STEP/STL): רשתות שמורות כ-base64
+        for (const part of f.parts || []) {
+          const mesh = new M.Mesh({ numProp: 3, vertProperties: b64ToF32(part.v), triVerts: b64ToU32(part.t) });
+          mesh.merge();
+          let man;
+          try { man = new M.Manifold(mesh); } catch (e) { throw new Error('notSolid'); }
+          ftools.push({ tool: man, op: 'add' });
+        }
+        if (!ftools.length) throw new Error('noBody');
+      } else if (f.type === 'extrude' || f.type === 'revolve') {
         const sk = sketches.get(f.sketch); const fr = frames.get(f.sketch);
         if (!sk) throw new Error('missingSketch');
         consumed.add(f.sketch);
@@ -513,4 +523,25 @@ function fitCircle(pts) {
   const t2 = v3.mul(v3.cross(ac, nrm), v3.dot(ab, ab));
   const cen = v3.add(a, v3.mul(v3.add(t1, t2), 1 / (2 * nl * nl)));
   return { c: cen, ax, r: v3.len(v3.sub(a, cen)) };
+}
+
+// ---------- קידוד רשתות לשמירה ----------
+function bytesToB64(u8) { let s = ''; const CH = 0x8000; for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH)); return btoa(s); }
+function b64ToBytes(b) { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+export const f32ToB64 = (a) => bytesToB64(new Uint8Array(Float32Array.from(a).buffer));
+export const u32ToB64 = (a) => bytesToB64(new Uint8Array(Uint32Array.from(a).buffer));
+export const b64ToF32 = (b) => new Float32Array(b64ToBytes(b).buffer);
+export const b64ToU32 = (b) => new Uint32Array(b64ToBytes(b).buffer);
+// איחוד קודקודים כפולים (STL) לפני שמירה — מקטין את הקובץ
+export function weldMesh(pos, idx) {
+  const map = new Map(); const out = []; const tri = new Uint32Array(idx ? idx.length : pos.length / 3);
+  const n = idx ? idx.length : pos.length / 3;
+  for (let k = 0; k < n; k++) {
+    const i = idx ? idx[k] : k;
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const key = Math.round(x * 1e4) + ',' + Math.round(y * 1e4) + ',' + Math.round(z * 1e4);
+    let j = map.get(key); if (j === undefined) { j = out.length / 3; out.push(x, y, z); map.set(key, j); }
+    tri[k] = j;
+  }
+  return { v: f32ToB64(out), t: u32ToB64(tri), nTri: n / 3 };
 }
