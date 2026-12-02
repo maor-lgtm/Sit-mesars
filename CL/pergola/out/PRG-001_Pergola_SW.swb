@@ -1,0 +1,241 @@
+' ===========================================================
+' PRG-001 - Pergola UPN 300 5000x5000 - SolidWorks macro
+' Generated from params.json on 2026-12-02
+' Run: SolidWorks > Tools > Macro > Run... > choose this .swb file
+' Creates folder PRG-001_Pergola next to the macro, with 4 part files + assembly.
+' Coordinates: SolidWorks Y = up. Plan (Top view) X = east, -Z = north. Origin = outer SW frame corner at floor.
+' ===========================================================
+Option Explicit
+Dim swApp As Object
+Dim OutDir As String
+Dim MacroLog As String
+
+' ---- parameters (mm) - edit here and re-run ----
+Const LX As Double = 5000
+Const LY As Double = 5000
+Const UH As Double = 300
+Const UB As Double = 100
+Const UTW As Double = 10
+Const UTF As Double = 16
+Const CB As Double = 100
+Const CT As Double = 4
+Const BPS As Double = 250
+Const BPT As Double = 15
+Const BPH As Double = 18
+Const BPE As Double = 30
+Const BPC As Double = 30
+Const CPT As Double = 10
+Const CPV As Double = 12
+Const HTOP As Double = 3000
+
+Function M(ByVal v As Double) As Double
+  M = v / 1000#
+End Function
+
+Sub main()
+  Set swApp = Application.SldWorks
+  OutDir = swApp.GetCurrentMacroPathFolder & "\PRG-001_Pergola\"
+  If Dir(OutDir, vbDirectory) = "" Then MkDir OutDir
+  Dim oldInput As Boolean: oldInput = swApp.GetUserPreferenceToggle(10)
+  swApp.SetUserPreferenceToggle 10, False
+
+  Dim LC As Double: LC = HTOP - UH - CPT - BPT
+  Dim fBX As String, fBY As String, fCol As String, fBase As String, fCap As String
+  fBX = MakeBeam("P01", LX)
+  If LY <> LX Then fBY = MakeBeam("P01B", LY) Else fBY = fBX
+  fCol = MakeColumn("P02", LC)
+  fBase = MakePlate("P03", "Base plate", BPS, BPT, True)
+  fCap = MakePlate("P04", "Cap plate", CB, CPT, False)
+  MakeAssembly fBX, fBY, fCol, fBase, fCap, LC
+
+  swApp.SetUserPreferenceToggle 10, oldInput
+  If MacroLog = "" Then
+    MsgBox "Pergola built: " & OutDir
+  Else
+    MsgBox "Pergola built with warnings:" & vbCrLf & MacroLog
+  End If
+End Sub
+
+' ---------- helpers ----------
+Function NewPart() As Object
+  Set NewPart = swApp.NewDocument(swApp.GetUserPreferenceStringValue(8), 0, 0, 0)
+  If NewPart Is Nothing Then MsgBox "No default part template (Tools > Options > Default Templates)": End
+End Function
+
+Function StdPlane(Part As Object, k As Integer) As Object
+  Dim f As Object, n As Integer
+  Set f = Part.FirstFeature
+  Do While Not f Is Nothing
+    If f.GetTypeName2 = "RefPlane" Then
+      n = n + 1
+      If n = k Then Set StdPlane = f: Exit Function
+    End If
+    Set f = f.GetNextFeature
+  Loop
+End Function
+
+' closed polyline from flat array x1,y1,x2,y2,... (mm, sketch coordinates); merges the corners
+Sub PolyLine(Part As Object, pts As Variant)
+  Dim SM As Object: Set SM = Part.SketchManager
+  Dim n As Long, i As Long, j As Long
+  n = (UBound(pts) - LBound(pts) + 1) / 2
+  Dim seg() As Object: ReDim seg(n - 1)
+  For i = 0 To n - 1
+    j = (i + 1) Mod n
+    Set seg(i) = SM.CreateLine(M(pts(2 * i)), M(pts(2 * i + 1)), 0, M(pts(2 * j)), M(pts(2 * j + 1)), 0)
+  Next
+  For i = 0 To n - 1
+    j = (i + 1) Mod n
+    If Not seg(i) Is Nothing And Not seg(j) Is Nothing Then
+      Part.ClearSelection2 True
+      seg(i).GetEndPoint2.Select4 False, Nothing
+      seg(j).GetStartPoint2.Select4 True, Nothing
+      Part.SketchAddConstraints "sgMERGEPOINTS"
+    End If
+  Next
+  Part.ClearSelection2 True
+End Sub
+
+Sub BeginSketch(Part As Object, k As Integer)
+  Part.ClearSelection2 True
+  StdPlane(Part, k).Select2 False, 0
+  Part.SketchManager.InsertSketch True
+  Part.SketchManager.AddToDB = True
+End Sub
+
+Function EndSketch(Part As Object) As Object
+  Part.SketchManager.AddToDB = False
+  Part.SketchManager.InsertSketch True
+  Set EndSketch = Part.FeatureByPositionReverse(0)
+End Function
+
+Function Extrude(Part As Object, sk As Object, d As Double, nm As String) As Object
+  Part.ClearSelection2 True
+  sk.Select2 False, 0
+  Set Extrude = Part.FeatureManager.FeatureExtrusion3(True, False, False, 0, 0, M(d), 0, False, False, False, False, 0, 0, False, False, False, False, True, True, True, 0, 0, False)
+  If Extrude Is Nothing Then MacroLog = MacroLog & nm & ": extrude failed" & vbCrLf Else Extrude.Name = nm
+End Function
+
+Sub Props(Part As Object, code As String, desc As String, lenTxt As String)
+  On Error Resume Next
+  Part.SetMaterialPropertyName2 "", "SOLIDWORKS Materials", "Plain Carbon Steel"
+  Dim cpm As Object: Set cpm = Part.Extension.CustomPropertyManager("")
+  cpm.Add3 "PartNo", 30, code, 1
+  cpm.Add3 "Description", 30, desc, 1
+  cpm.Add3 "Length", 30, lenTxt, 1
+  cpm.Add3 "Material", 30, "S235", 1
+  cpm.Add3 "Finish", 30, "HDG + paint", 1
+  cpm.Add3 "Project", 30, "PRG-001", 1
+End Sub
+
+Function SavePart(Part As Object, fname As String) As String
+  Dim e As Long, w As Long
+  Part.ForceRebuild3 False
+  Part.ShowNamedView2 "*Isometric", 7
+  Part.ViewZoomtofit2
+  Part.Extension.SaveAs OutDir & fname, 0, 1, Nothing, e, w
+  If e <> 0 Then MacroLog = MacroLog & fname & ": save error " & e & vbCrLf
+  SavePart = OutDir & fname
+End Function
+
+' ---------- P01: UPN beam, mitered 45/45 ----------
+' local: profile on Front plane (x = width into frame, y = up, web back at x=0), length along +Z
+Function MakeBeam(code As String, L As Double) As String
+  Dim Part As Object: Set Part = NewPart()
+  BeginSketch Part, 1
+  PolyLine Part, Array(0, 0, UB, 0, UB, UTF, UTW, UTF, UTW, UH - UTF, UB, UH - UTF, UB, UH, 0, UH)
+  Extrude Part, EndSketch(Part), L, "UPN profile"
+  ' miter cuts: Top plane sketch (sketch x = X, sketch y = -Z). Remove z < x at start, z > L - x at end
+  BeginSketch Part, 2
+  Dim g As Double: g = 20
+  PolyLine Part, Array(-g, g, UB + g, -(UB + g), UB + g, g)
+  PolyLine Part, Array(-g, -(L + g), UB + g, -(L - UB - g), UB + g, -(L + g))
+  Dim sk As Object: Set sk = EndSketch(Part)
+  Part.ClearSelection2 True
+  sk.Select2 False, 0
+  Dim cut As Object
+  Set cut = Part.FeatureManager.FeatureCut4(False, False, False, 1, 1, 0.01, 0.01, False, False, False, False, 0, 0, False, False, False, False, False, True, True, True, True, False, 0, 0, False, False)
+  If cut Is Nothing Then MacroLog = MacroLog & code & ": miter cut failed" & vbCrLf Else cut.Name = "Miter 45 both ends"
+  Props Part, code, "Frame beam UPN 300 miter 45/45", CStr(L)
+  MakeBeam = SavePart(Part, code & "_UPN300_L" & L & ".SLDPRT")
+End Function
+
+' ---------- P02: RHS column ----------
+Function MakeColumn(code As String, L As Double) As String
+  Dim Part As Object: Set Part = NewPart()
+  BeginSketch Part, 2
+  Part.SketchManager.CreateCornerRectangle 0, 0, 0, M(CB), -M(CB), 0
+  Part.SketchManager.CreateCornerRectangle M(CT), -M(CT), 0, M(CB - CT), -M(CB - CT), 0
+  Extrude Part, EndSketch(Part), L, "RHS"
+  Props Part, code, "Column RHS 100x100x4", CStr(L)
+  MakeColumn = SavePart(Part, code & "_RHS100x100x4_L" & L & ".SLDPRT")
+End Function
+
+' ---------- P03 / P04: plates (footprint X 0..S, Z 0..S, thickness along +Y) ----------
+Function MakePlate(code As String, desc As String, S As Double, t As Double, isBase As Boolean) As String
+  Dim Part As Object: Set Part = NewPart()
+  Dim SM As Object
+  BeginSketch Part, 2
+  Set SM = Part.SketchManager
+  SM.CreateCornerRectangle 0, 0, 0, M(S), -M(S), 0
+  If isBase Then
+    SM.CreateCircleByRadius M(BPE), -M(BPE), 0, M(BPH / 2)
+    SM.CreateCircleByRadius M(S - BPE), -M(BPE), 0, M(BPH / 2)
+    SM.CreateCircleByRadius M(S - BPE), -M(S - BPE), 0, M(BPH / 2)
+    SM.CreateCircleByRadius M(BPE), -M(S - BPE), 0, M(BPH / 2)
+    If BPC > 0 Then SM.CreateCircleByRadius M(S / 2), -M(S / 2), 0, M(BPC / 2)
+  Else
+    If CPV > 0 Then SM.CreateCircleByRadius M(S / 2), -M(S / 2), 0, M(CPV / 2)
+  End If
+  Extrude Part, EndSketch(Part), t, "Plate"
+  Props Part, code, desc & " " & S & "x" & S & "x" & t, ""
+  MakePlate = SavePart(Part, code & "_" & Replace(desc, " ", "_") & "_" & S & "x" & S & "x" & t & ".SLDPRT")
+End Function
+
+' ---------- assembly ----------
+' Place a component with rotation rows (images of local x, y, z axes) and translation (mm, SW coords)
+Sub Place(Asm As Object, fn As String, r As Variant, x As Double, y As Double, z As Double)
+  Dim comp As Object
+  Set comp = Asm.AddComponent5(fn, 0, "", False, "", M(x), M(y), M(z))
+  If comp Is Nothing Then MacroLog = MacroLog & "insert failed: " & fn & vbCrLf: Exit Sub
+  Dim d(15) As Double, i As Integer
+  For i = 0 To 8: d(i) = r(i): Next
+  d(9) = M(x): d(10) = M(y): d(11) = M(z): d(12) = 1
+  Dim v As Variant: v = d
+  Asm.ClearSelection2 True
+  comp.Select4 False, Nothing, False
+  Asm.UnfixComponent
+  comp.Transform2 = swApp.GetMathUtility.CreateTransform(v)
+  Asm.ClearSelection2 True
+  comp.Select4 False, Nothing, False
+  Asm.FixComponent
+  Asm.ClearSelection2 True
+End Sub
+
+Sub MakeAssembly(fBX As String, fBY As String, fCol As String, fBase As String, fCap As String, LC As Double)
+  Dim Asm As Object
+  Set Asm = swApp.NewDocument(swApp.GetUserPreferenceStringValue(9), 0, 0, 0)
+  If Asm Is Nothing Then MsgBox "No default assembly template": End
+  Dim I3 As Variant: I3 = Array(1, 0, 0, 0, 1, 0, 0, 0, 1)
+  Dim yFr As Double: yFr = BPT + LC + CPT
+  ' columns, base plates, cap plates at the 4 corners (plan x,y -> SW X = x, SW Z = -y)
+  Dim cx As Variant, cy As Variant, k As Integer
+  cx = Array(0, LX - CB, LX - CB, 0)
+  cy = Array(0, 0, LY - CB, LY - CB)
+  For k = 0 To 3
+    Place Asm, fBase, I3, cx(k) + CB / 2 - BPS / 2, 0, -(cy(k) + CB / 2 + BPS / 2)
+    Place Asm, fCol, I3, cx(k), BPT, -(cy(k) + CB)
+    Place Asm, fCap, I3, cx(k), BPT + LC, -(cy(k) + CB)
+  Next
+  ' beams: south, north (length LX), west, east (length LY)
+  Place Asm, fBX, Array(0, 0, -1, 0, 1, 0, 1, 0, 0), 0, yFr, 0
+  Place Asm, fBX, Array(0, 0, 1, 0, 1, 0, -1, 0, 0), LX, yFr, -LY
+  Place Asm, fBY, Array(1, 0, 0, 0, 1, 0, 0, 0, 1), 0, yFr, -LY
+  Place Asm, fBY, Array(-1, 0, 0, 0, 1, 0, 0, 0, -1), LX, yFr, 0
+  Asm.ForceRebuild3 False
+  Asm.ShowNamedView2 "*Isometric", 7
+  Asm.ViewZoomtofit2
+  Dim e As Long, w As Long
+  Asm.Extension.SaveAs OutDir & "PRG-001_Pergola.SLDASM", 0, 1, Nothing, e, w
+  If e <> 0 Then MacroLog = MacroLog & "assembly save error " & e & vbCrLf
+End Sub

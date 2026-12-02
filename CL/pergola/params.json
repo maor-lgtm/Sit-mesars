@@ -1,0 +1,39 @@
+{
+  "project": "פרגולה UPN300 5x5",
+  "projectCode": "PRG-001",
+  "designer": "Claude",
+  "date": "02/12/2026",
+
+  "frame": {
+    "outerX": 5000,
+    "outerY": 5000,
+    "profile": "UPN300",
+    "corner": "miter45",
+    "note": "גב הקורה (הג'אן) כלפי חוץ, הכנפיים פונות פנימה"
+  },
+
+  "topHeight": 3000,
+
+  "column": {
+    "profile": "RHS100x100x4",
+    "position": "corner-flush"
+  },
+
+  "basePlate": {
+    "size": 250,
+    "t": 15,
+    "holeD": 18,
+    "holeEdge": 30,
+    "centerHoleD": 30,
+    "anchor": "M16 עוגן כימי"
+  },
+
+  "capPlate": {
+    "t": 10,
+    "ventD": 12
+  },
+
+  "weld": "a5 היקפי",
+  "finish": "גלוון חם + צבע",
+  "material": "S235"
+}
