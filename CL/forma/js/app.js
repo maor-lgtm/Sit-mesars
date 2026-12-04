@@ -490,7 +490,11 @@ class App {
     this.tapSelect(ev);
   }
   onDragStart(ev) {
-    if (this.op) { return this.gizmoGrab(ev, true) ? true : false; }
+    if (this.op) {
+      // פאה נבחרה (חץ אקסטרוד מחכה) והעיפרון מתחיל לצייר מחוץ לחץ → מבטלים את החץ ומשרטטים על הפאה
+      if (this.op.auto && this.op.isZero() && ev.type !== 'touch' && !this.gizmoHit(ev)) { this.cancelOp(true); this.sel = []; this.softSel = false; this.refreshAll(); }
+      else return this.gizmoGrab(ev, true) ? true : false;
+    }
     if (this.tool === 'measure') return false;
     const tool = this.tool && SKETCH_TOOLS.includes(this.tool) ? this.tool : 'line';
     if (tool === 'spline' || tool === 'polygon' && this.draw) return false;

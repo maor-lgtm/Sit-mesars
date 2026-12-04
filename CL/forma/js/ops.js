@@ -74,7 +74,7 @@ export function installOps(P) {
       // מצב ישיר: הקשה על אזור/פאה מוסיפה, על משהו אחר — עוברת לבחירה רגילה
       const it = this.pickAt(ev.sx, ev.sy);
       const ok = it && (it.kind === 'region' || (it.kind === 'face' && it.planar));
-      if (!it) { this.cancelAll(); return; }
+      if (!it) { if (op.isZero()) this.cancelAll(); else { this.commitOp(); this.sel = []; this.refreshAll(); } return; }
       if (!ok) { this.cancelOp(true); this.sel = [it]; this.refreshAll(); return; }
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) {
