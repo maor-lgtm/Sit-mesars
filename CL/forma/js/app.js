@@ -26,6 +26,7 @@ export function evalExpr(s) {
 }
 
 const TOOLS = [
+  { k: 'select', label: 'Select', key: 'v', wide: true },
   { sec: 'Sketch' },
   { k: 'line', label: 'Line', key: 'l' }, { k: 'rect', label: 'Rectangle', key: 'r' }, { k: 'crect', label: 'Center Rect' },
   { k: 'circle', label: 'Circle', key: 'c' }, { k: 'arc', label: 'Arc', key: 'a' }, { k: 'polygon', label: 'Polygon' }, { k: 'slot', label: 'Slot' }, { k: 'spline', label: 'Spline' },
@@ -76,11 +77,18 @@ class App {
     const tb = $('#toolbar'); tb.innerHTML = '';
     for (const t of TOOLS) {
       if (t.sec) { tb.append(h('div', { cls: 'tsec' }, t.sec)); continue; }
-      const on = this.tool === t.k || (this.op && this.op.name === t.k) || (!this.tool && !this.op && false);
-      tb.append(h('button', { cls: 'tool' + (on ? ' on' : ''), title: t.label + (t.key ? ` (${t.key.toUpperCase()})` : ''), onclick: () => this.pickTool(t.k) }, h('span', { cls: 'ti', html: I[t.k] }), h('span', { cls: 'tl' }, t.label)));
+      const on = this.tool === t.k || (this.op && this.op.name === t.k && !this.op.auto) || (t.k === 'select' && !this.tool && (!this.op || this.op.auto));
+      tb.append(h('button', { cls: 'tool' + (on ? ' on' : '') + (t.wide ? ' wide' : ''), title: t.label + (t.key ? ` (${t.key.toUpperCase()})` : ''), onclick: () => this.pickTool(t.k) }, h('span', { cls: 'ti', html: I[t.k] }), h('span', { cls: 'tl' }, t.label)));
     }
   }
+  // ביטול כל מה שפתוח: ציור, פעולה, כלי ובחירה
+  cancelAll() {
+    this.closeNumpad(); this.closeMenu(); this.endDraw(); if (this.op) this.cancelOp(true);
+    this.tool = null; this.measure = null; this.sel = []; this.softSel = false; this.setHint('');
+    this.refreshAll();
+  }
   pickTool(k) {
+    if (k === 'select') { this.cancelAll(); return; }
     const t = TOOLS.find((x) => x.k === k);
     if (t.op) { this.endDraw(); this.tool = null; this.startOp(k); }
     else {

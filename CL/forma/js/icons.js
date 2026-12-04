@@ -8,6 +8,7 @@ export const I = {
   views: S('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
   export: S('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>'),
   more: S('<circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/>'),
+  select: S('<path d="M6 3.5l12.5 9-5.6 1.2 3.2 6.3-2.6 1.3-3.2-6.3L6 18.8z" fill="currentColor" fill-opacity=".12"/>'),
   line: S('<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.8" fill="currentColor"/><circle cx="19" cy="5" r="1.8" fill="currentColor"/>'),
   rect: S('<rect x="4" y="6" width="16" height="12" rx="1"/>'),
   crect: S('<rect x="4" y="6" width="16" height="12" rx="1"/><path d="M12 10v4M10 12h4"/>'),

@@ -137,3 +137,5 @@ svg { display: block; }
 .msep { height: 1px; background: var(--line); margin: 4px 6px; }
 
 @media (max-width: 700px) { #oppanel { width: calc(100% - 110px); left: auto; right: 10px; transform: none; min-width: 0; } #info { display: none !important; } }
+.tool.wide { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 8px; padding: 9px 6px; }
+.tool.wide .tl { font-size: 13px; font-weight: 600; }

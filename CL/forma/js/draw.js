@@ -114,7 +114,14 @@ export function installDraw(P) {
 
   // ---------- אירועים ----------
   P.drawTap = function (ev) {
-    if (!this.draw) { this.beginDraw(ev, this.tool, false); return; }
+    if (!this.draw) {
+      // הקשה על שטח ריק לגמרי (לא גוף, לא סקיצה, לא רשת) = יציאה מהכלי
+      const S = this.scene; const g = S.toPlane(GROUND, ev.sx, ev.sy);
+      // אצבע על שטח ריק = יציאה (העיפרון מצייר); כל קלט מחוץ לרשת = יציאה
+      const offGrid = !g || g.grazing || Math.hypot(g.x - S.target.x, g.y - S.target.y) > S.viewH * 2.2;
+      if ((offGrid || ev.type === 'touch') && !S.pickBody(ev.sx, ev.sy) && !S.pickRegion(ev.sx, ev.sy) && !S.pickCurve?.(ev.sx, ev.sy)) { this.cancelAll(); return; }
+      this.beginDraw(ev, this.tool, false); return;
+    }
     const D = this.draw; const s = this.snap(ev, D.pts[D.pts.length - 1]); if (!s) return;
     this.addPoint(s.p);
   };

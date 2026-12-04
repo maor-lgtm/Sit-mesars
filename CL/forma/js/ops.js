@@ -74,7 +74,7 @@ export function installOps(P) {
       // מצב ישיר: הקשה על אזור/פאה מוסיפה, על משהו אחר — עוברת לבחירה רגילה
       const it = this.pickAt(ev.sx, ev.sy);
       const ok = it && (it.kind === 'region' || (it.kind === 'face' && it.planar));
-      if (!it) { if (op.isZero()) { this.cancelOp(true); this.sel = []; this.refreshAll(); } else this.commitOp(); return; }
+      if (!it) { this.cancelAll(); return; }
       if (!ok) { this.cancelOp(true); this.sel = [it]; this.refreshAll(); return; }
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) {
@@ -87,7 +87,7 @@ export function installOps(P) {
     if (!op.pickKinds || !op.pickKinds.length) return;
     let it = this.pickAt(ev.sx, ev.sy, op.pickKinds.map((k) => (k === 'body' ? 'face' : k)));
     if (it && op.pickKinds.includes('body') && it.kind === 'face' && !op.pickKinds.includes('face')) it = { kind: 'body', bodyId: it.bodyId };
-    if (!it) return;
+    if (!it) { if (!this.pickAt(ev.sx, ev.sy)) this.cancelAll(); return; }
     if (op.onPick) op.onPick(it); else {
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) this.sel.splice(i, 1); else this.sel.push(it);
@@ -456,7 +456,7 @@ export function installOps(P) {
   P.measureTap = function (ev) {
     const it = this.pickAt(ev.sx, ev.sy, ['curve', 'edge', 'face']);
     const m = this.measure || (this.measure = { picks: [] });
-    if (!it) { m.picks = []; m.text = ''; this.sel = []; this.refreshAll(); return; }
+    if (!it) { this.cancelAll(); return; }
     if (m.picks.length >= 2) m.picks = [];
     m.picks.push(it); this.sel = [...m.picks];
     m.text = this.measureText(m.picks);
