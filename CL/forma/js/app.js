@@ -1,6 +1,6 @@
 // Forma — אפליקציית מידול ישיר לאייפד ועיפרון
 import { initKernel, M, v3, edgeFromSegments } from './geo.js';
-import { sketchRegions, curvePts, toWorld, frameFor, packBody, unpackBody, toSTL, parseSTL, meshFromTriangles, arcEnds } from './kernel.js';
+import { GROUND, sketchRegions, curvePts, toWorld, frameFor, packBody, unpackBody, toSTL, parseSTL, meshFromTriangles, arcEnds } from './kernel.js';
 import { Scene3D, THREE, boxOf } from './scene.js';
 import { I } from './icons.js';
 import { store } from './store.js';
@@ -509,6 +509,18 @@ class App {
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
     const idleOp = this.op && this.op.auto && this.op.isZero();
+    // במצב סקיצה: הקשה כפולה על פאה = מבט ישר אל הפאה וקירוב אליה
+    const sketchMode = (this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (this.softSel && this.sel.some((x) => x.kind === 'curve'));
+    if (dbl && sketchMode && (!this.op || idleOp) && (!this.draw || freshDraw || this.draw.committed)) {
+      const hit = this.pickAt(ev.sx, ev.sy, ['face']);
+      if (this.draw) this.endDraw();
+      if (idleOp) this.cancelOp(true);
+      this.sel = lt.sel; this.softSel = lt.soft;
+      if (hit && hit.planar && hit.normal) this.lookAtItem(hit);
+      else { const g = this.scene.toPlane(GROUND, ev.sx, ev.sy); const sk = this.sel.find((x) => x.kind === 'curve'); if (sk) this.lookAtItem(sk); else this.scene.lookAtFrame(GROUND, null); }
+      this.refreshSketches(); this.refreshUI();
+      return;
+    }
     // הקשה כפולה על גוף = בחירת כל הגוף ופתיחת הזזה/סיבוב
     const moveIdle = this.op && this.op.name === 'move' && this.op.isZero();
     if (dbl && (!this.op || idleOp || moveIdle) && (!this.draw || freshDraw)) {
