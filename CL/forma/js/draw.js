@@ -371,7 +371,36 @@ export function installDraw(P) {
         if (c.t === 'arc') { const m = (c.a0 + c.a1 + (c.a1 < c.a0 ? 2 * Math.PI : 0)) / 2; pill(c.id, 'R' + fmt(c.r), [c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)], () => this.numpad('Radius', c.r, 'mm', (v) => this.editArc(sk, c, v))); }
       }
     }
+    if (!this.draw && !this.op) this.renderRelDim();
     S.endLabels('dm:'); if (this.renderRules) this.renderRules(); S.render();
+  };
+  // מידה בין עקומה בסקיצה לצלע של גוף: עריכה מזיזה את כל הצורה המחוברת (מיקום הסקיצה ביחס לגוף)
+  P.renderRelDim = function () {
+    const cs = this.sel.filter((s) => s.kind === 'curve'), es = this.sel.filter((s) => s.kind === 'edge' && s.edge && s.edge.kind === 'line');
+    if (cs.length !== 1 || es.length !== 1) return;
+    const sk = this.sk(cs[0].skId); const c = sk && sk.curves.find((x) => x.id === cs[0].cid); if (!c) return;
+    const f = sk.frame; const e = es[0].edge; const ea = toLocal(f, e.a), eb = toLocal(f, e.b);
+    const P = c.t === 'line' ? [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2] : c.c ? c.c : null; if (!P) return;
+    const el = Math.hypot(eb[0] - ea[0], eb[1] - ea[1]); let F;
+    if (el < 1e-6) F = [ea[0], ea[1]]; // צלע ניצבת למישור = נקודה
+    else { const u = [(eb[0] - ea[0]) / el, (eb[1] - ea[1]) / el]; const t = (P[0] - ea[0]) * u[0] + (P[1] - ea[1]) * u[1]; F = [ea[0] + u[0] * t, ea[1] + u[1] * t]; }
+    const d = d2(F, P); if (d < 1e-6) return;
+    this.dimLine(f, F, P, 'dm:', 'rel', fmt(d) + ' mm', () => this.numpad('Distance from edge', d, 'mm', (v) => {
+      if (!(v >= 0)) return; const k = (v - d) / d; this.moveShape(sk, c, [(P[0] - F[0]) * k, (P[1] - F[1]) * k]);
+    }), 1, true);
+  };
+  // הזזה קשיחה של כל העקומות המחוברות (שחולקות קצוות) לעקומה c
+  P.moveShape = function (sk, c, dv) {
+    const ends = (x) => (x.t === 'line' ? [x.a, x.b] : x.t === 'arc' ? arcEnds(x) : x.pts ? [x.pts[0], x.pts[x.pts.length - 1]] : []);
+    const K = (p) => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4);
+    const comp = new Set([c]); let grew = true;
+    while (grew) { grew = false; const keys = new Set([...comp].flatMap((x) => ends(x).map(K))); for (const x of sk.curves) if (!comp.has(x) && ends(x).some((p) => keys.has(K(p)))) { comp.add(x); grew = true; } }
+    if ([...comp].some((x) => x.lock)) { this.toast('Part of this shape is locked'); return; }
+    this.pushUndo();
+    const done = new Set(); const mv = (p) => { if (done.has(p)) return; done.add(p); p[0] += dv[0]; p[1] += dv[1]; }; // מערכים משותפים זזים פעם אחת
+    for (const x of comp) { if (x.a) mv(x.a); if (x.b) mv(x.b); if (x.c) mv(x.c); if (x.pts) x.pts.forEach(mv); }
+    if (sk.groups) for (const g of Object.values(sk.groups)) if (g.c && [...comp].some((x) => x.g && sk.groups[x.g] === g)) mv(g.c);
+    this.changed();
   };
   P.movePt = function (sk, from, to, skip) {
     const tol = 1e-6 * (1 + Math.abs(from[0]) + Math.abs(from[1]));

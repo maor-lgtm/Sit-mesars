@@ -730,11 +730,12 @@ class App {
   }
   fingerSketchTap(ev) {
     if (this.draw) return;
-    const c = this.pickAt(ev.sx, ev.sy, ['curve']);
+    // אצבע בוחרת קווים בסקיצה וגם צלעות של גוף (למידה בין הסקיצה לגוף)
+    const c = this.pickAt(ev.sx, ev.sy, ['curve']) || this.pickAt(ev.sx, ev.sy, ['edge']);
     if (c) {
       if (this.softSel) { this.sel = []; this.softSel = false; }
       const k = this.itemKey(c); const i = this.sel.findIndex((x) => this.itemKey(x) === k);
-      if (i >= 0) this.sel.splice(i, 1); else { this.sel = this.sel.filter((x) => x.kind === 'curve'); this.sel.push(c); }
+      if (i >= 0) this.sel.splice(i, 1); else { this.sel = this.sel.filter((x) => x.kind === 'curve' || x.kind === 'edge'); if (c.kind === 'edge') this.sel = this.sel.filter((x) => x.kind !== 'edge'); this.sel.push(c); }
       this.refreshSketches(); this.refreshUI(); return;
     }
     const S = this.scene;
