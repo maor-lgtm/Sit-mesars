@@ -31,6 +31,7 @@ const TOOLS = [
   { sec: 'Sketch' },
   { k: 'line', label: 'Line', key: 'l' }, { k: 'rect', label: 'Rectangle', key: 'r' }, { k: 'crect', label: 'Center Rect' },
   { k: 'circle', label: 'Circle', key: 'c' }, { k: 'arc', label: 'Arc', key: 'a' }, { k: 'polygon', label: 'Polygon' }, { k: 'slot', label: 'Slot' }, { k: 'spline', label: 'Spline' },
+  { k: 'offset', label: 'Offset Edge', key: 'o', op: true },
   { sec: 'Model' },
   { k: 'extrude', label: 'Extrude', key: 'e', op: true }, { k: 'revolve', label: 'Revolve', op: true }, { k: 'fillet', label: 'Fillet', key: 'f', op: true }, { k: 'chamfer', label: 'Chamfer', op: true },
   { k: 'shell', label: 'Shell', op: true },
@@ -321,6 +322,7 @@ class App {
     }
     if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
+    if (only('curve') || only('region') || (only('face') && this.sel.every((s) => s.planar))) B('offset', 'Offset Edge', () => this.startOp('offset'));
     if (only('curve') && this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel());
     if (only('region')) B('look', 'Look at', () => this.lookAtSel());
     B('trash', 'Delete', () => this.deleteSel(), 'danger');

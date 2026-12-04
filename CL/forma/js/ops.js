@@ -1,6 +1,6 @@
 // Forma — פעולות מידול: Extrude, Revolve, Fillet/Chamfer, Shell, Move/Rotate, Mirror, Pattern, בוליאנים, מדידה
 import { M, v3, meshOf, edgeTool } from './geo.js';
-import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, pointInLoops, curvePts } from './kernel.js';
+import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, pointInLoops, curvePts, sameFrame } from './kernel.js';
 import { THREE, segDT } from './scene.js';
 import { $, h, fmt } from './app.js';
 import { I } from './icons.js';
@@ -67,8 +67,9 @@ export function installOps(P) {
     this.previewBodies = r ? r.bodies : null;
     this.scene.setBodies(this.previewBodies || this.doc.bodies);
     this.scene.setPreview(r && r.ghosts ? r.ghosts : []);
+    if (r && r.lines && r.lines.length) this.scene.groups.preview.add(this.scene.segs(r.lines, 0x3d6bff, 2.4, { depthTest: false, order: 20 }));
     this.scene.setHighlight(this.sel.filter((s) => s.kind === 'edge' || (s.kind === 'body' && op.name === 'move')).map((s) => (s.kind === 'edge' ? { kind: 'edge', pts: s.pts } : { kind: 'body', bodyId: s.bodyId })));
-    this.drawGizmo(); this.renderOp(); this.renderCtx(); this.renderToolbar();
+    this.drawGizmo(); this.renderOp(); this.renderCtx(); this.renderToolbar(); this.renderDims(); this.renderCons();
   };
   P.opTap = function (ev) {
     const op = this.op;
@@ -319,6 +320,131 @@ export function installOps(P) {
   };
 
   // ======================= Revolve =======================
+
+  // ======================= Offset Edge =======================
+  // קווים/אזור/פאה → עותק מוסט במרחק קבוע על אותו מישור (פינות חדות)
+  P.op_offset = function () {
+    const me = this; let d = 0;
+    const area = (P2) => { let a = 0; for (let i = 0; i < P2.length; i++) { const p = P2[i], q = P2[(i + 1) % P2.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+    const clean = (P2, closed) => {
+      let out = [];
+      for (const p of P2) if (!out.length || Math.hypot(p[0] - out[out.length - 1][0], p[1] - out[out.length - 1][1]) > 1e-7) out.push(p);
+      if (closed && out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < 1e-7) out.pop();
+      // הסרת נקודות על קו ישר
+      let ch = true;
+      while (ch && out.length > (closed ? 3 : 2)) {
+        ch = false;
+        for (let i = closed ? 0 : 1; i < (closed ? out.length : out.length - 1); i++) {
+          const a = out[(i - 1 + out.length) % out.length], b = out[i], c = out[(i + 1) % out.length];
+          const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+          const L = Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.hypot(c[0] - b[0], c[1] - b[1]);
+          if (Math.abs(cr) < 1e-9 * (1 + L)) { out.splice(i, 1); ch = true; break; }
+        }
+      }
+      return out;
+    };
+    const offPoly = (P2, closed, dd) => {
+      const n = P2.length; const segs = closed ? n : n - 1; const N = [];
+      for (let i = 0; i < segs; i++) { const a = P2[i], b = P2[(i + 1) % n]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; N.push([-(b[1] - a[1]) / L, (b[0] - a[0]) / L]); }
+      const out = [];
+      for (let j = 0; j < n; j++) {
+        const i0 = closed ? (j - 1 + segs) % segs : j - 1, i1 = closed ? j % segs : j;
+        if (!closed && j === 0) { out.push([P2[0][0] + N[0][0] * dd, P2[0][1] + N[0][1] * dd]); continue; }
+        if (!closed && j === n - 1) { out.push([P2[j][0] + N[segs - 1][0] * dd, P2[j][1] + N[segs - 1][1] * dd]); continue; }
+        const n0 = N[i0], n1 = N[i1]; const s = n0[0] * n1[0] + n0[1] * n1[1];
+        const bis = [n0[0] + n1[0], n0[1] + n1[1]]; const k = dd / Math.max(0.2, 1 + s);
+        out.push([P2[j][0] + bis[0] * k, P2[j][1] + bis[1] * k]);
+      }
+      return out;
+    };
+    // מקורות: { frame, sk (או null = סקיצה חדשה על הפאה), chains: [{pts, closed, sign}], rounds: [curve] }
+    const sources = () => {
+      const out = [];
+      const curves = me.sel.filter((x) => x.kind === 'curve');
+      if (curves.length) {
+        const sk = me.sk(curves[0].skId); if (!sk) return out;
+        const cs = curves.map((x) => sk.curves.find((c) => c.id === x.cid)).filter(Boolean);
+        const lines = cs.filter((c) => c.t === 'line'); const rounds = cs.filter((c) => c.t === 'circle' || c.t === 'arc');
+        const eq = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-6 * (1 + Math.abs(p[0]) + Math.abs(p[1]));
+        const left = [...lines]; const chains = [];
+        while (left.length) {
+          const l = left.shift(); const pts = [l.a, l.b];
+          let grow = true;
+          while (grow) {
+            grow = false;
+            for (let i = 0; i < left.length; i++) {
+              const c = left[i]; const e = pts[pts.length - 1], b0 = pts[0];
+              if (eq(c.a, e)) pts.push(c.b); else if (eq(c.b, e)) pts.push(c.a); else if (eq(c.b, b0)) pts.unshift(c.a); else if (eq(c.a, b0)) pts.unshift(c.b); else continue;
+              left.splice(i, 1); grow = true; break;
+            }
+          }
+          const closed = pts.length > 3 && eq(pts[0], pts[pts.length - 1]);
+          const P2 = clean(pts, closed);
+          chains.push({ pts: P2, closed, sign: closed ? (area(P2) > 0 ? -1 : 1) : 1 });
+        }
+        out.push({ frame: sk.frame, sk, chains, rounds });
+        return out;
+      }
+      for (const s of me.extrudeSources()) {
+        const loops = s.loops.map((l) => clean(l, true)).filter((l) => l.length >= 3);
+        if (!loops.length) continue;
+        let oi = 0; loops.forEach((l, i) => { if (Math.abs(area(l)) > Math.abs(area(loops[oi]))) oi = i; });
+        const chains = loops.map((l, i) => ({ pts: l, closed: true, sign: (area(l) > 0 ? -1 : 1) * (i === oi ? 1 : -1) }));
+        const sk = s.skId ? me.sk(s.skId) : null;
+        out.push({ frame: s.frame, sk, bodyId: s.bodyId, chains, rounds: [] });
+      }
+      return out;
+    };
+    const build = () => {
+      const res = [];
+      for (const src of sources()) {
+        const cur = [];
+        for (const ch of src.chains) {
+          const o = offPoly(ch.pts, ch.closed, d * ch.sign);
+          const m = ch.closed ? o.length : o.length - 1;
+          for (let i = 0; i < m; i++) cur.push({ t: 'line', a: o[i], b: o[(i + 1) % o.length] });
+        }
+        for (const c of src.rounds) { const r = c.r + d; if (r > 1e-6) cur.push(c.t === 'circle' ? { t: 'circle', c: [...c.c], r } : { t: 'arc', c: [...c.c], r, a0: c.a0, a1: c.a1 }); }
+        res.push({ src, cur });
+      }
+      return res;
+    };
+    return {
+      title: 'Offset Edge', icon: 'offset', pickKinds: ['curve', 'region', 'face'], isZero: () => Math.abs(d) < 1e-9,
+      need: () => (sources().length ? '' : 'Select sketch curves, a region or a flat face'),
+      fields: [{ label: 'Distance', unit: 'mm', get: () => d, set: (v) => { d = v; } }],
+      gizmo: () => {
+        const src = sources()[0]; if (!src) return null;
+        let o, n2;
+        if (src.chains.length) { const ch = src.chains[0]; const a = ch.pts[0], b = ch.pts[1]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; o = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; n2 = [-(b[1] - a[1]) / L * ch.sign, (b[0] - a[0]) / L * ch.sign]; }
+        else if (src.rounds.length) { const c = src.rounds[0]; const an = c.t === 'arc' ? (c.a0 + c.a1) / 2 : Math.PI / 4; n2 = [Math.cos(an), Math.sin(an)]; o = [c.c[0] + n2[0] * c.r, c.c[1] + n2[1] * c.r]; }
+        else return null;
+        const O = toWorld(src.frame, o[0], o[1]); const D = v3.norm(v3.sub(toWorld(src.frame, o[0] + n2[0], o[1] + n2[1]), O));
+        return { kind: 'arrow', origin: O, dir: D, value: () => d, set: (v) => { d = v; } };
+      },
+      compute: (final) => {
+        const res = build(); if (!res.length) return null;
+        const lines = [];
+        for (const { src, cur } of res) for (const c of cur) { const P2 = curvePts(c); for (let i = 0; i + 1 < P2.length; i++) lines.push(...toWorld(src.frame, P2[i][0], P2[i][1]), ...toWorld(src.frame, P2[i + 1][0], P2[i + 1][1])); }
+        if (final && Math.abs(d) < 1e-9) return null;
+        return { bodies: me.doc.bodies, ghosts: [], lines };
+      },
+      after: () => {
+        for (const { src, cur } of build()) {
+          let sk = src.sk || me.doc.sketches.find((x) => sameFrame(x.frame, src.frame));
+          if (!sk) { let k = 1; while (me.doc.sketches.some((x) => x.name === 'Sketch ' + k)) k++; sk = { id: me.newId('s'), name: 'Sketch ' + k, frame: { ...src.frame }, curves: [], bodyId: src.bodyId || null, groups: {} }; me.doc.sketches.push(sk); }
+          const map = (p) => { const w = toWorld(src.frame, p[0], p[1]); const l = toLocal(sk.frame, w); return [l[0], l[1]]; };
+          for (const c of cur) {
+            const nc = { ...c, id: me.newId('c') };
+            if (c.t === 'line') { nc.a = map(c.a); nc.b = map(c.b); } else { nc.c = map(c.c); }
+            sk.curves.push(nc);
+          }
+        }
+        if (me._regCache) me._regCache = null;
+      },
+    };
+  };
+
   P.op_revolve = function () {
     const me = this; let ang = 360; let mode = 'auto'; let axis = null;
     const regions = () => me.extrudeSources().filter((s) => s.skId);
