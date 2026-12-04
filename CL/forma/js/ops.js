@@ -20,6 +20,9 @@ function rotAbout(o, d, ang) {
   const Ro = [0, 1, 2].map((i) => R[i][0] * o[0] + R[i][1] * o[1] + R[i][2] * o[2]); const tr = v3.sub(o, Ro);
   return [R[0][0], R[1][0], R[2][0], 0, R[0][1], R[1][1], R[2][1], 0, R[0][2], R[1][2], R[2][2], 0, tr[0], tr[1], tr[2], 1];
 }
+function mul4(a, b) { const r = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) r[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return r; }
+const SVG_ARROW = '<svg viewBox="0 0 24 24"><path d="M12 1.8 L20.5 11.2 H15.2 V21.6 H8.8 V11.2 H3.5 Z" fill="#fff" stroke="#1b2130" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+const SVG_ROT = '<svg viewBox="0 0 32 24"><path d="M6.5 15.5 Q16 4.5 25.5 15.5" fill="none" stroke="#1b2130" stroke-width="6.4" stroke-linecap="round"/><path d="M1.6 19.8 L5 10.2 L11.6 17.4 Z M30.4 19.8 L27 10.2 L20.4 17.4 Z" fill="#fff" stroke="#1b2130" stroke-width="1.7" stroke-linejoin="round"/><path d="M6.5 15.5 Q16 4.5 25.5 15.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>';
 function mirrorMat(o, n) {
   n = v3.norm(n); const d = 2 * v3.dot(o, n);
   return [1 - 2 * n[0] * n[0], -2 * n[1] * n[0], -2 * n[2] * n[0], 0, -2 * n[0] * n[1], 1 - 2 * n[1] * n[1], -2 * n[2] * n[1], 0, -2 * n[0] * n[2], -2 * n[1] * n[2], 1 - 2 * n[2] * n[2], 0, d * n[0], d * n[1], d * n[2], 1];
@@ -64,7 +67,7 @@ export function installOps(P) {
     this.previewBodies = r ? r.bodies : null;
     this.scene.setBodies(this.previewBodies || this.doc.bodies);
     this.scene.setPreview(r && r.ghosts ? r.ghosts : []);
-    this.scene.setHighlight(this.sel.filter((s) => s.kind === 'edge').map((s) => ({ kind: 'edge', pts: s.pts })));
+    this.scene.setHighlight(this.sel.filter((s) => s.kind === 'edge' || (s.kind === 'body' && op.name === 'move')).map((s) => (s.kind === 'edge' ? { kind: 'edge', pts: s.pts } : { kind: 'body', bodyId: s.bodyId })));
     this.drawGizmo(); this.renderOp(); this.renderCtx(); this.renderToolbar();
   };
   P.opTap = function (ev) {
@@ -102,10 +105,13 @@ export function installOps(P) {
     if (!op) { el.classList.remove('on'); return; }
     el.classList.add('on');
     const rows = [];
+    const folded = op.compact && !op.expanded;
     rows.push(h('div', { cls: 'oph' }, h('span', { cls: 'opi', html: I[op.icon || op.name] }), h('b', {}, op.title),
+      op.compact ? h('button', { cls: 'ib sm', title: folded ? 'Show values' : 'Hide values', html: I.more, onclick: () => { op.expanded = !op.expanded; this.renderOp(); } }) : null,
       h('button', { cls: 'ib sm', title: 'Cancel', html: I.close, onclick: () => this.cancelOp() }),
       h('button', { cls: 'okb', title: 'Apply', html: I.check, onclick: () => this.commitOp() })));
     if (op.need && op.need()) rows.push(h('div', { cls: 'opmsg' }, op.need()));
+    if (folded) { el.append(...rows); return; }
     for (const f of op.fields || []) {
       if (f.show && !f.show()) continue;
       rows.push(h('div', { cls: 'opf' }, h('span', {}, f.label), h('button', { cls: 'val', onclick: () => this.numpad(f.label, f.get(), f.unit, (v) => { f.set(v); this.opChanged(); }) }, fmt(f.get(), 3), h('small', {}, f.unit || ''))));
@@ -150,38 +156,68 @@ export function installOps(P) {
       S.label('gz:val', `<b>${fmt(v, 2)}</b><small>${g.unit || 'mm'}</small>`, tip, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
       this.placeGizmoLabels();
     } else if (g.kind === 'move') {
+      // ידיות בסגנון אייקונים: 3 חיצי הזזה, 3 ידיות סיבוב, כפתור Copy
       const c = g.center; const cols = [0xe5484d, 0x30a46c, 0x3d6bff]; const ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-      const LM = L * 1.25;
-      ax.forEach((a, i) => arrow(c, a, cols[i], 'ax' + i, LM));
+      const LM = S.wpp * 92; const toCam = v3.norm(S.viewDir().toArray());
+      const sc = S.project(c); const drag = this.gzDrag && this.gzDrag.hd;
+      ax.forEach((a0, i) => {
+        // כיוון החץ: לצד שפונה למצלמה, כדי שלא יוסתר
+        const a = v3.dot(a0, toCam) < -0.35 ? v3.mul(a0, -1) : a0;
+        const tip = v3.add(c, v3.mul(a, LM)); const st = S.project(tip);
+        if (Math.hypot(st[0] - sc[0], st[1] - sc[1]) < LM / S.wpp * 0.28) return; // ציר שמצביע אל המצלמה
+        S.groups.gizmo.add(S.segs([...c, ...v3.add(c, v3.mul(a, LM * 0.78))], cols[i], 2, { depthTest: false, order: 30, opacity: drag && drag.key === 'ax' + i ? 1 : 0.55 }));
+        g.handles.push({ key: 'ax' + i, a: c, b: v3.add(c, v3.mul(a, LM * 1.15)), d: a0, len: LM });
+        const el = S.label('gz:a' + i, '<div class="ico">' + SVG_ARROW + '</div>', tip, 'gzico' + (drag && drag.key === 'ax' + i ? ' act' : ''));
+        el._seg = [c, tip]; el._rot0 = 90;
+      });
       ax.forEach((a, i) => {
-        const u = Math.abs(a[0]) < 0.9 ? v3.norm(v3.cross(a, [1, 0, 0])) : v3.norm(v3.cross(a, [0, 1, 0])); const w = v3.cross(a, u); const r = LM * 0.62;
-        const ring = []; const pts = [];
-        for (let k = 0; k <= 64; k++) { const an = (k / 64) * Math.PI * 2; const p = v3.add(c, v3.add(v3.mul(u, r * Math.cos(an)), v3.mul(w, r * Math.sin(an)))); ring.push(p); if (k) pts.push(...ring[k - 1], ...p); }
-        S.groups.gizmo.add(S.segs(pts, cols[i], 10, { depthTest: false, order: 29, opacity: 0.12 }));
-        S.groups.gizmo.add(S.segs(pts, cols[i], 2.6, { depthTest: false, order: 30, opacity: 0.9 }));
-        g.handles.push({ key: 'rot' + i, ring, axis: a, center: c });
+        let u = ax[(i + 1) % 3], w = ax[(i + 2) % 3];
+        if (v3.dot(u, toCam) < 0) u = v3.mul(u, -1); if (v3.dot(w, toCam) < 0) w = v3.mul(w, -1);
+        const r = LM * 0.62; const dir = v3.norm(v3.add(u, w)); const p = v3.add(c, v3.mul(dir, r));
+        const tan = v3.norm(v3.cross(a, dir));
+        const sp = S.project(p), stn = S.project(v3.add(p, v3.mul(tan, S.wpp * 20)));
+        if (Math.hypot(stn[0] - sp[0], stn[1] - sp[1]) < 6) return; // ידית שרואים מהצד
+        const act = drag && drag.key === 'rot' + i;
+        if (act) { const pts = []; let prev = null; for (let k = 0; k <= 72; k++) { const an = (k / 72) * Math.PI * 2; const q = v3.add(c, v3.add(v3.mul(u, r * Math.cos(an)), v3.mul(v3.cross(a, u), r * Math.sin(an)))); if (prev) pts.push(...prev, ...q); prev = q; } S.groups.gizmo.add(S.segs(pts, cols[i], 2.4, { depthTest: false, order: 30, opacity: 0.85 })); }
+        g.handles.push({ key: 'rot' + i, icon: p, axis: a, center: c });
+        const el = S.label('gz:r' + i, '<div class="ico rot">' + SVG_ROT + '</div>', p, 'gzico' + (act ? ' act' : ''));
+        el._seg = [p, v3.add(p, tan)]; el._rot0 = 0;
       });
       S.label('gz:base', '<i></i>', c, 'gzbase');
-      S.label('gz:val', g.label(), c, 'gzval info');
+      if (g.copy) {
+        const el = S.label('gz:copy', g.copy() ? 'Copy ✓' : 'Copy', c, 'gzcopy' + (g.copy() ? ' on' : ''), (e) => { e.addEventListener('pointerdown', (ev) => ev.stopPropagation()); e.addEventListener('click', () => { this.gz && this.gz.toggleCopy && this.gz.toggleCopy(); this.opChanged(); }); });
+      }
+      if (!this.op.isZero || !this.op.isZero()) S.label('gz:val', g.label(), c, 'gzval info');
+      this.placeGizmoLabels();
     }
     S.endLabels('gz:'); S.render();
   };
   // מסובב את ידית הקפסולה כך שתהיה מיושרת לכיוון החץ על המסך
   P.placeGizmoLabels = function () {
-    const S = this.scene; const el = S.labels.get('gz:h'); if (!el || !el._seg) return;
-    const a = S.project(el._seg[0]), b = S.project(el._seg[1]);
-    const dx = b[0] - a[0], dy = b[1] - a[1]; const L = Math.hypot(dx, dy);
-    const deg = L < 4 ? 0 : (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-    const cap = el.firstChild; if (cap) cap.style.rotate = deg.toFixed(1) + 'deg';
-    const val = S.labels.get('gz:val');
-    if (val) { const nx = L < 4 ? 1 : -dy / L, ny = L < 4 ? 0 : dx / L; const sgn = nx >= 0 ? 1 : -1; val.style.translate = `calc(-50% + ${(sgn * nx * 58).toFixed(1)}px) calc(-50% + ${(sgn * ny * 58).toFixed(1)}px)`; }
+    const S = this.scene; let maxY = -1e9, cx = null;
+    for (const [k, el] of S.labels) {
+      if (!k.startsWith('gz:') || !el._seg) continue;
+      const a = S.project(el._seg[0]), b = S.project(el._seg[1]);
+      if (k.startsWith('gz:a') || k.startsWith('gz:r')) { maxY = Math.max(maxY, a[1]); }
+      const dx = b[0] - a[0], dy = b[1] - a[1]; const L = Math.hypot(dx, dy);
+      const deg = (L < 1e-6 ? 0 : (Math.atan2(dy, dx) * 180) / Math.PI) + (el._rot0 ?? 90);
+      const ch = el.firstChild; if (ch) ch.style.rotate = deg.toFixed(1) + 'deg';
+      if (k === 'gz:h') {
+        const val = S.labels.get('gz:val');
+        if (val) { const nx = L < 4 ? 1 : -dy / L, ny = L < 4 ? 0 : dx / L; const sgn = nx >= 0 ? 1 : -1; val.style.translate = `calc(-50% + ${(sgn * nx * 58).toFixed(1)}px) calc(-50% + ${(sgn * ny * 58).toFixed(1)}px)`; }
+      }
+    }
+    // כפתור Copy מתחת לכל הידיות
+    const cp = S.labels.get('gz:copy');
+    if (cp && cp._world) { const c = S.project(cp._world); const off = Math.max(56, maxY - c[1] + 46); cp.style.translate = `-50% ${off.toFixed(0)}px`; const v = S.labels.get('gz:val'); if (v) v.style.translate = `-50% ${(off + 42).toFixed(0)}px`; }
   };
   P.gzType = function () { const f = this.op && this.op.fields && this.op.fields[0]; if (f) this.numpad(f.label, f.get(), f.unit, (v) => { f.set(v); this.opChanged(); }); };
   P.gizmoHit = function (ev) {
     const g = this.gz; if (!g || !g.handles) return null; const S = this.scene;
     const tol = ev.type === 'touch' ? 30 : 18; let best = null, bd = tol;
     for (const hd of g.handles) {
-      if (hd.ring) { for (let k = 0; k < hd.ring.length - 1; k++) { const { d } = segDT(ev.sx, ev.sy, S.project(hd.ring[k]), S.project(hd.ring[k + 1])); if (d < bd) { bd = d; best = hd; } } }
+      if (hd.icon) { const q = S.project(hd.icon); const d = Math.hypot(q[0] - ev.sx, q[1] - ev.sy) - 6; if (d < bd + 8) { bd = d; best = hd; } }
+      else if (hd.ring) { for (let k = 0; k < hd.ring.length - 1; k++) { const { d } = segDT(ev.sx, ev.sy, S.project(hd.ring[k]), S.project(hd.ring[k + 1])); if (d < bd) { bd = d; best = hd; } } }
       else { const { d } = segDT(ev.sx, ev.sy, S.project(hd.a), S.project(hd.b)); if (d - 8 < bd) { bd = d - 8; best = hd; } }
     }
     return best;
@@ -191,13 +227,13 @@ export function installOps(P) {
     let hd = this.gizmoHit(ev);
     if (!hd && anywhere && ev.type !== 'touch' && g.kind === 'arrow') hd = g.handles[0];
     if (!hd) return false;
-    if (hd.ring) { const c = S.project(hd.center); const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(S.camera.quaternion); this.gzDrag = { hd, c, a0: Math.atan2(ev.sy - c[1], ev.sx - c[0]), v0: g.getRot(), sign: new THREE.Vector3(...hd.axis).dot(camDir) > 0 ? 1 : -1 }; }
+    if (hd.ring || hd.icon) { const c = S.project(hd.center); const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(S.camera.quaternion); this.gzDrag = { hd, c, a0: Math.atan2(ev.sy - c[1], ev.sx - c[0]), v0: g.getRot(hd.axis), sign: new THREE.Vector3(...hd.axis).dot(camDir) > 0 ? 1 : -1 }; }
     else { const a = S.project(hd.a), b = S.project(hd.b); this.gzDrag = { hd, sx: ev.sx, sy: ev.sy, dx: b[0] - a[0], dy: b[1] - a[1], L: v3.len(v3.sub(hd.b, hd.a)), v0: g.kind === 'arrow' ? g.value() : [...g.t()] }; }
     return true;
   };
   P.gizmoDrag = function (ev) {
     const d = this.gzDrag, g = this.gz; if (!d || !g) return;
-    if (d.hd.ring) {
+    if (d.hd.ring || d.hd.icon) {
       let a = Math.atan2(ev.sy - d.c[1], ev.sx - d.c[0]) - d.a0; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI;
       g.setRot(d.hd.axis, Math.round((d.v0 + d.sign * (-a * 180) / Math.PI) / 5) * 5);
     } else {
@@ -373,11 +409,13 @@ export function installOps(P) {
   // ======================= Move / Rotate =======================
   P.op_move = function () {
     const me = this; let T = [0, 0, 0]; let rot = { axis: [0, 0, 1], angle: 0 }; let copy = 'move';
+    const ID = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; let R0 = ID; // סיבובים קודמים שנאפו
+    const sameAx = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
     const ids = () => [...new Set(me.sel.filter((s) => s.bodyId).map((s) => s.bodyId))];
     const ctr = () => { const b = new THREE.Box3(); for (const id of ids()) { const bb = me.body(id)?.mf.boundingBox(); if (bb) { b.expandByPoint(new THREE.Vector3(...bb.min)); b.expandByPoint(new THREE.Vector3(...bb.max)); } } return b.isEmpty() ? [0, 0, 0] : b.getCenter(new THREE.Vector3()).toArray(); };
     let C0 = null;
     return {
-      title: 'Move', pickKinds: ['body'],
+      title: 'Move / Rotate', pickKinds: ['body'], compact: true,
       need: () => (ids().length ? '' : 'Tap the bodies to move'),
       fields: [
         { label: 'X', unit: 'mm', get: () => T[0], set: (v) => { T[0] = v; } }, { label: 'Y', unit: 'mm', get: () => T[1], set: (v) => { T[1] = v; } }, { label: 'Z', unit: 'mm', get: () => T[2], set: (v) => { T[2] = v; } },
@@ -385,11 +423,11 @@ export function installOps(P) {
       ],
       chips: [{ label: 'Axis', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], get: () => ['x', 'y', 'z'][rot.axis.indexOf(1)], set: (v) => { rot.axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[v]; } }, { options: [['move', 'Move'], ['copy', 'Copy']], get: () => copy, set: (v) => { copy = v; } }],
       resync: () => { C0 = null; },
-      isZero: () => !T.some((x) => Math.abs(x) > 1e-9) && !rot.angle,
-      gizmo: () => { if (!ids().length) return null; if (!C0) C0 = ctr(); return { kind: 'move', center: v3.add(C0, T), t: () => T, setT: (nt) => { T = nt; }, getRot: () => rot.angle, setRot: (axis, deg) => { rot = { axis, angle: deg }; }, label: () => `Δ ${T.map((x) => fmt(x, 1)).join(', ')}${rot.angle ? ` · ${fmt(rot.angle)}°` : ''}` }; },
+      isZero: () => !T.some((x) => Math.abs(x) > 1e-9) && !rot.angle && R0 === ID,
+      gizmo: () => { if (!ids().length) return null; if (!C0) C0 = ctr(); return { kind: 'move', center: v3.add(C0, T), t: () => T, setT: (nt) => { T = nt; }, getRot: (axis) => (!axis || sameAx(axis, rot.axis) ? rot.angle : 0), setRot: (axis, deg) => { if (!sameAx(axis, rot.axis) && rot.angle) { if (!C0) C0 = ctr(); R0 = mul4(rotAbout(C0, rot.axis, (rot.angle * Math.PI) / 180), R0); } rot = { axis, angle: deg }; }, copy: () => copy === 'copy', toggleCopy: () => { copy = copy === 'copy' ? 'move' : 'copy'; }, label: () => `Δ ${T.map((x) => fmt(x, 1)).join(', ')}${rot.angle ? ` · ${fmt(rot.angle)}°` : ''}` }; },
       compute: () => {
         const I2 = ids(); if (!I2.length) return null; if (!C0) C0 = ctr();
-        let m = rot.angle ? rotAbout(C0, rot.axis, (rot.angle * Math.PI) / 180) : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        let m = mul4(rot.angle ? rotAbout(C0, rot.axis, (rot.angle * Math.PI) / 180) : ID, R0);
         m = m.slice(); m[12] += T[0]; m[13] += T[1]; m[14] += T[2];
         const bodies = me.cloneBodies();
         for (const id of I2) { const b = bodies.find((x) => x.id === id); if (!b) continue; const nm = b.mf.transform(m); if (copy === 'copy') bodies.push({ id: me.newId('b'), name: b.name + ' copy', mf: nm, color: b.color }); else b.mf = nm; }

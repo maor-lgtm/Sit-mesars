@@ -57,7 +57,7 @@ export class Scene3D {
     if (opts.order) l.renderOrder = opts.order;
     return l;
   }
-  disposeObj(o) { o.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) { this.lineMats.delete(x.material); x.material.dispose(); } }); }
+  disposeObj(o) { o.traverse((x) => { if (x.geometry && !x.userData.shared) x.geometry.dispose(); if (x.material) { this.lineMats.delete(x.material); x.material.dispose(); } }); }
   clear(name) { const g = this.groups[name]; for (const ch of [...g.children]) { g.remove(ch); this.disposeObj(ch); } this.needs = true; }
 
   resize() {
@@ -307,7 +307,12 @@ export class Scene3D {
         this.groups.hl.add(this.segs(it.pts, it.kind === 'edge' ? C.accent : C.hover, 4, { order: 6 }));
       } else if (it.kind === 'body' || it.kind === 'hoverBody') {
         const bv = this.bodyViews.get(it.bodyId); if (!bv) continue;
-        this.groups.hl.add(this.segs(bv.edges, it.kind === 'body' ? C.accent : C.hover, 3, { order: 6 }));
+        if (it.kind === 'body') {
+          // גוף נבחר: צביעה כחולה שקופה + קווי מתאר כחולים
+          const m = new THREE.Mesh(bv.mesh.geometry, new THREE.MeshBasicMaterial({ color: 0x2f9bff, transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, toneMapped: false }));
+          m.renderOrder = 5; m.userData.shared = true; this.groups.hl.add(m);
+        }
+        this.groups.hl.add(this.segs(bv.edges, it.kind === 'body' ? 0x1f7fe0 : C.hover, it.kind === 'body' ? 2.4 : 3, { order: 6 }));
       } else if (it.kind === 'hoverCurve') {
         this.groups.hl.add(this.segs(it.pts, C.hover, 3.4, { order: 6, depthTest: false }));
       } else if (it.kind === 'hoverRegion') {
@@ -385,7 +390,7 @@ export class Scene3D {
     }, { passive: false });
     c.addEventListener('gesturestart', (e) => e.preventDefault());
   }
-  evt(e) { const r = this.canvas.getBoundingClientRect(); return { sx: e.clientX - r.left, sy: e.clientY - r.top, type: e.pointerType, shift: e.shiftKey, button: e.button }; }
+  evt(e) { const r = this.canvas.getBoundingClientRect(); return { sx: e.clientX - r.left, sy: e.clientY - r.top, type: e.pointerType, shift: e.shiftKey, button: e.button, t: e.timeStamp }; }
   emit(n, ev) { const h = this.handlers[n]; return h ? h(ev) : undefined; }
   setPivot(sx, sy) {
     const hit = this.pickBody(sx, sy);

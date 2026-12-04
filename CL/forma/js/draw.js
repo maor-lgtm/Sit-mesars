@@ -74,7 +74,7 @@ export function installDraw(P) {
     let best = null, bd = tolPx;
     for (const c of cands) { const s = scr(c.p); const d = Math.hypot(s[0] - ev.sx, s[1] - ev.sy); if (d < bd - (c.kind === 'mid' ? 3 : 0)) { bd = d; best = c; } }
     const guides = [];
-    if (best) return { p: [...best.p], kind: best.kind, guides };
+    if (best) { const bp = [...best.p]; guides.push([bp, [bp[0] + 1, bp[1]]], [bp, [bp[0], bp[1] + 1]]); return { p: bp, kind: best.kind, guides }; }
     let p = [q.x, q.y];
     const inc = niceInc(wpp * 7);
     // הצמדה לעקומה
@@ -91,10 +91,25 @@ export function installDraw(P) {
         if (horiz) p = [sn(p[0], anchor[0]), anchor[1]]; else p = [anchor[0], sn(p[1], anchor[1])];
         if (onLine) { /* חיתוך עם קו קיים בכיוון הזה */ const hitp = this.rayHitLines(anchor, horiz ? [Math.sign(dx), 0] : [0, Math.sign(dy)], D.cands.lines, p, wpp * tolPx); if (hitp) p = hitp; }
         guides.push([anchor, p]);
+        // יישור לפינה קיימת לאורך הכיוון (קו עזר ניצב דרכה)
+        { const j = horiz ? 0 : 1; let al = null, ad = wpp * 7;
+          for (const c of cands) { const dd = Math.abs(c.p[j] - p[j]); if (dd < ad && d2(c.p, anchor) > 1e-9) { ad = dd; al = c.p; } }
+          if (al) { p[j] = al[j]; guides.push([al, horiz ? [al[0], al[1] + 1] : [al[0] + 1, al[1]]]); } }
         return { p, kind: horiz ? 'h' : 'v', guides };
       }
     }
     if (onLine) return { p: onLine, kind: 'on', guides };
+    // המשך של קו קיים (מראה לאן הקו ממשיך)
+    {
+      let ext = null, ed = tolPx * wpp * 0.7;
+      for (const [a, b] of D.cands.lines.slice(0, 600)) {
+        const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; if (L2 < (wpp * 6) ** 2) continue;
+        const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2; if (t >= 0 && t <= 1) continue;
+        const x = a[0] + t * dx, y = a[1] + t * dy; const d = Math.hypot(p[0] - x, p[1] - y);
+        if (d < ed) { ed = d; ext = { p: [x, y], seg: [a, b] }; }
+      }
+      if (ext) { guides.push(ext.seg); return { p: ext.p, kind: 'ext', guides }; }
+    }
     // יישור לנקודות קיימות
     let ax = null, ay = null;
     for (const c of cands) { if (Math.abs(c.p[0] - p[0]) < wpp * 6 && (!ax || Math.abs(c.p[1] - p[1]) < Math.abs(ax[1] - p[1]))) ax = c.p; if (Math.abs(c.p[1] - p[1]) < wpp * 6 && (!ay || Math.abs(c.p[0] - p[0]) < Math.abs(ay[0] - p[0]))) ay = c.p; }
@@ -290,15 +305,20 @@ export function installDraw(P) {
     // נקודות שהונחו + נקודת הצמדה
     this.sketchDots(D.sk, f);
     const hot = D.snapInfo && D.snapInfo.kind !== 'free';
-    const dots = [...D.pts.map((q, i) => ({ q, c: 0x3d6bff, ring: i === 0 })), { q: p, c: hot ? 0xff8a00 : 0x3d6bff, big: hot }];
+    const dots = [...D.pts.map((q, i) => ({ q, c: 0x3d6bff, ring: i === 0 })), { q: p, c: hot ? 0x9b6bff : 0x3d6bff, big: hot }];
     if (D.tool === 'line' && d2(p, last) > S.wpp * 2) dots.push({ q: [(last[0] + p[0]) / 2, (last[1] + p[1]) / 2], c: 0x9b6bff, small: true });
     const disc = (q, r, c, ord) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 24), new THREE.MeshBasicMaterial({ color: c, depthTest: false, side: THREE.DoubleSide })); m.position.set(...W(q)); m.quaternion.copy(S.camera.quaternion); m.renderOrder = ord; S.groups.draft.add(m); };
     for (const { q, c, ring, big, small } of dots) {
       const r = S.wpp * (small ? 2.8 : big ? 5.5 : 4.5);
       disc(q, r, c, 22); if (ring) disc(q, r * 0.55, 0xffffff, 23);
     }
-    for (const [a, b] of (D.snapInfo && D.snapInfo.guides) || []) S.groups.draft.add(S.segs([...W(a), ...W(b)], 0xff8a00, 1.2, { dashed: true, depthTest: false, order: 19, dash: 4, gap: 4 }));
-    if (D.snapInfo && !['free', 'h', 'v', 'grid'].includes(D.snapInfo.kind)) S.label('dr:snap', D.snapInfo.kind, W(p), 'snaptag');
+    for (const [a, b] of (D.snapInfo && D.snapInfo.guides) || []) {
+      const L = d2(a, b); if (L < 1e-12) continue; const E = S.viewH * 3; const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+      S.groups.draft.add(S.segs([...W([a[0] - u[0] * E, a[1] - u[1] * E]), ...W([a[0] + u[0] * E, a[1] + u[1] * E])], 0x9b6bff, 1.3, { depthTest: false, order: 19, opacity: 0.85 }));
+    }
+    if (hot) { const rr = new THREE.Mesh(new THREE.RingGeometry(S.wpp * 7, S.wpp * 9.5, 28), new THREE.MeshBasicMaterial({ color: 0x9b6bff, depthTest: false, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })); rr.position.set(...W(p)); rr.quaternion.copy(S.camera.quaternion); rr.renderOrder = 23; S.groups.draft.add(rr); }
+    const SN = { end: 'Endpoint', mid: 'Midpoint', center: 'Center', origin: 'Origin', on: 'On curve', vertex: 'Vertex', quad: 'Quadrant', ext: 'Extension' };
+    if (D.snapInfo && SN[D.snapInfo.kind]) S.label('dr:snap', SN[D.snapInfo.kind], W(p), 'snaptag');
     if (lbl) {
       S.label('dr:dim', lbl.text, W(lbl.at), 'dimpill live', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.liveDim()); });
     }
@@ -357,6 +377,20 @@ export function installDraw(P) {
   P.editLine = function (sk, c, L) {
     if (!(L > 0)) return; this.pushUndo();
     const d = d2(c.a, c.b); const nb = [c.a[0] + ((c.b[0] - c.a[0]) * L) / d, c.a[1] + ((c.b[1] - c.a[1]) * L) / d];
+    // אם הקו הוא צלע של מלבן/מקבילית — גם הצלע שממול זזה ונשארת באותו אורך
+    const tol = 1e-6 * (1 + d); const lines = sk.curves.filter((x) => x.t === 'line' && x !== c);
+    const other = (l, p) => (d2(l.a, p) < tol ? l.b : d2(l.b, p) < tol ? l.a : null);
+    let opp = null;
+    for (const la of lines) { const pa = other(la, c.a); if (!pa) continue;
+      for (const lb of lines) { if (lb === la) continue; const pb = other(lb, c.b); if (!pb) continue;
+        const va = [pa[0] - c.a[0], pa[1] - c.a[1]], vb = [pb[0] - c.b[0], pb[1] - c.b[1]];
+        if (Math.abs(va[0] * vb[1] - va[1] * vb[0]) > 1e-6 * (1 + Math.hypot(...va) * Math.hypot(...vb))) continue; // לא מקבילים
+        if (lines.some((l) => (d2(l.a, pa) < tol && d2(l.b, pb) < tol) || (d2(l.a, pb) < tol && d2(l.b, pa) < tol))) { opp = pb; break; }
+      }
+      if (opp) break;
+    }
+    const delta = [nb[0] - c.b[0], nb[1] - c.b[1]];
+    if (opp) { const no = [opp[0] + delta[0], opp[1] + delta[1]]; this.movePt(sk, opp, no); }
     this.movePt(sk, c.b, nb, c); c.b = nb; this.changed();
   };
   P.editArc = function (sk, c, r) {

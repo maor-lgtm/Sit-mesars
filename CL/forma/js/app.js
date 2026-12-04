@@ -480,8 +480,8 @@ class App {
   onTap(ev) {
     this.closeMenu();
     // הקשה כפולה בכל מקום = יישור המבט לציר הקרוב (X / Y / Z)
-    const now = performance.now(); const lt = this._lastTap;
-    const dbl = lt && now - lt.t < 400 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
+    const now = ev.t || performance.now(); const lt = this._lastTap;
+    const dbl = lt && now - lt.t < 420 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
     const idleOp = this.op && this.op.auto && this.op.isZero();
