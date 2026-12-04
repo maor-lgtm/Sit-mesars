@@ -357,6 +357,8 @@ class App {
     }
     this.refreshSketches(); this.refreshUI();
     // כמו ב-Shapr3D: בחירת אזור סגור או פאה שטוחה פותחת מיד את החץ והמידה
+    // החצים (Extrude/Cut, Fillet/Chamfer) נפתחים רק מהקשה בעיפרון — אצבע רק בוחרת
+    if (ev.type === 'touch') return;
     if (this.sel.length && this.sel.every((x) => x.kind === 'region' || (x.kind === 'face' && x.planar))) this.startOp('extrude', { auto: true });
     else if (this.sel.length && this.sel.every((x) => x.kind === 'edge')) this.startOp('edge', { auto: true });
   }
@@ -666,9 +668,20 @@ class App {
     }
     // במצב סקיצה העיפרון רק מצייר — הקשה כפולה בעיפרון לא מזיזה גוף ולא מיישרת מבט
     if (dbl && sketchMode && ev.type === 'pen') dbl = false;
-    // הקשה כפולה על גוף = בחירת כל הגוף ופתיחת הזזה/סיבוב
+    // אצבע: הקשה כפולה על פאה שטוחה = מבט ישר אליה (Normal To), בכל מצב
+    if (dbl && ev.type === 'touch' && (!this.op || idleOp) && (!this.draw || freshDraw)) {
+      const hit = this.pickAt(ev.sx, ev.sy, ['face']);
+      if (hit && hit.planar && hit.normal) {
+        if (this.draw) this.endDraw();
+        if (idleOp) this.cancelOp(true);
+        this.sel = lt.sel; this.softSel = lt.soft;
+        this.lookAtItem(hit); this.refreshSketches(); this.refreshUI();
+        return;
+      }
+    }
+    // עיפרון/עכבר: הקשה כפולה על גוף = בחירת כל הגוף ופתיחת הזזה/סיבוב
     const moveIdle = this.op && this.op.name === 'move' && this.op.isZero();
-    if (dbl && (!this.op || idleOp || moveIdle) && (!this.draw || freshDraw)) {
+    if (dbl && ev.type !== 'touch' && (!this.op || idleOp || moveIdle) && (!this.draw || freshDraw)) {
       const hit = this.pickAt(ev.sx, ev.sy, ['face']);
       if (hit && hit.bodyId) {
         if (this.draw) this.endDraw();
