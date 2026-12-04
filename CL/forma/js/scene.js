@@ -462,7 +462,8 @@ export class Scene3D {
       // אצבע אחת: סיבוב — אלא אם יש ידית לגרור
       if (this.emit('touchGrab', this.downEv)) { this.mode = 'draw'; this.emit('penDrag', ev); return; }
       this.mode = 'orbit'; this.setPivot(this.downEv.sx, this.downEv.sy); this.orbit(ev.sx - p.sx, ev.sy - p.sy);
-    } else if (this.mode === 'penPending' && moved > (p.type === 'pen' ? 6 : 4)) {
+    } else if (this.mode === 'penPending' && (p.type === 'pen' ? moved > 6 && (moved > 16 || performance.now() - p.t > 140) : moved > 4)) {
+      // עיפרון: טאפ זז קצת — נחשב גרירה רק אם זז הרבה או נמשך זמן (אחרת זה טאפ)
       const ok = this.emit('penDragStart', this.downEv);
       if (ok === false) { this.mode = 'orbit'; this.setPivot(this.downEv.sx, this.downEv.sy); } else { this.mode = 'draw'; this.emit('penDrag', ev); }
     }
