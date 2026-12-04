@@ -332,8 +332,9 @@ class App {
     const bv = this.scene.bodyViews.get(it.bodyId); if (!bv) return 0;
     let a = 0; for (const t of bv.info.faces[it.face].tris) a += bv.info.triA[t]; return a;
   }
-  lookAtSel() {
-    const it = this.sel[0]; if (!it) return;
+  lookAtSel() { this.lookAtItem(this.sel[0]); }
+  lookAtItem(it) {
+    if (!it) return;
     if (it.kind === 'face') { const bv = this.scene.bodyViews.get(it.bodyId); const fr = frameFor(it.normal, it.point); const pts = []; for (const t of bv.info.faces[it.face].tris) for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; pts.push([bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2]]); } this.scene.lookAtFrame(fr, pts); }
     else if (it.skId) { const sk = this.sk(it.skId); const pts = []; for (const c of sk.curves) for (const p of curvePts(c)) pts.push(toWorld(sk.frame, p[0], p[1])); this.scene.lookAtFrame(sk.frame, pts); }
   }
@@ -459,6 +460,15 @@ class App {
   }
   onTap(ev) {
     this.closeMenu();
+    // הקשה כפולה = יישור המבט לפאה/לסקיצה שמתחת לאצבע
+    const now = performance.now(); const lt = this._lastTap;
+    const dbl = lt && now - lt.t < 380 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 30;
+    this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
+    if (dbl && !this.op && !this.draw && !(this.tool && SKETCH_TOOLS.includes(this.tool))) {
+      const it = this.pickAt(ev.sx, ev.sy, ['region', 'face']);
+      if (it) { this.sel = lt.sel.some((s) => this.itemKey(s) === this.itemKey(it)) ? lt.sel : [...lt.sel, it]; this.softSel = lt.soft; this.lookAtItem(it); this.refreshSketches(); this.refreshUI(); }
+      return;
+    }
     if (this.op) { this.opTap(ev); return; }
     if (this.tool === 'measure') { this.measureTap(ev); return; }
     if (this.tool && SKETCH_TOOLS.includes(this.tool)) { this.drawTap(ev); return; }
