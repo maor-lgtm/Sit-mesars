@@ -719,6 +719,8 @@ class App {
     if (this.tool && SKETCH_TOOLS.includes(this.tool)) {
       // אצבע לא מציירת: רק העיפרון מוסיף נקודות. אצבע בוחרת קווים (לאילוצים), ועל שטח ריק יוצאת מהכלי
       if (ev.type === 'touch') { this.fingerSketchTap(ev); return; }
+      // עיפרון: טאפ על קו קיים (לא על הקצה שלו) או על צלע של גוף = בחירה; בכל מקום אחר = ציור
+      if (!this.draw && this.penSelectTap(ev)) return;
       this.drawTap(ev); return;
     }
     // עיפרון על שטח ריק/רשת במצב מודל = נכנסים אוטומטית למצב סקיצה ומתחילים קו
@@ -727,6 +729,23 @@ class App {
       if (g && !g.grazing) { this.sketchMode = true; this.tool = 'line'; this.sel = []; this.softSel = false; this.beginDraw(ev, 'line', false); this.setHint(this.toolHint()); this.refreshAll(); return; }
     }
     this.tapSelect(ev);
+  }
+  penSelectTap(ev) {
+    const S = this.scene;
+    const c = this.pickAt(ev.sx, ev.sy, ['curve']);
+    if (c) {
+      const sk = this.sk(c.skId); const cv = sk && sk.curves.find((x) => x.id === c.cid);
+      const ends = cv ? (cv.t === 'line' ? [cv.a, cv.b] : cv.t === 'arc' ? arcEnds(cv) : cv.t === 'circle' ? [cv.c] : []) : [];
+      if (ends.some((p) => { const q = S.project(toWorld(sk.frame, p[0], p[1])); return Math.hypot(q[0] - ev.sx, q[1] - ev.sy) < 16; })) return false; // קצה = התחלת קו חדש
+    }
+    const it = c || this.pickAt(ev.sx, ev.sy, ['edge']); if (!it) return false;
+    this.toggleSketchSel(it); return true;
+  }
+  toggleSketchSel(c) {
+    if (this.softSel) { this.sel = []; this.softSel = false; }
+    const k = this.itemKey(c); const i = this.sel.findIndex((x) => this.itemKey(x) === k);
+    if (i >= 0) this.sel.splice(i, 1); else { this.sel = this.sel.filter((x) => x.kind === 'curve' || x.kind === 'edge'); if (c.kind === 'edge') this.sel = this.sel.filter((x) => x.kind !== 'edge'); this.sel.push(c); }
+    this.refreshSketches(); this.refreshUI();
   }
   fingerSketchTap(ev) {
     if (this.draw) this.endDraw(); // אצבע בזמן שרשרת קווים פתוחה: מסיימים את הקו ובוחרים
