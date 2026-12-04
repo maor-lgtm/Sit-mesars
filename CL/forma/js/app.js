@@ -646,13 +646,14 @@ class App {
     this.closeMenu();
     // הקשה כפולה בכל מקום = יישור המבט לציר הקרוב (X / Y / Z)
     const now = ev.t || performance.now(); const lt = this._lastTap;
-    const dbl = lt && now - lt.t < 420 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
+    let dbl = lt && now - lt.t < 420 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
     const idleOp = this.op && this.op.auto && this.op.isZero();
     // במצב סקיצה: הקשה כפולה על פאה = מבט ישר אל הפאה וקירוב אליה
     const sketchMode = (this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (this.softSel && this.sel.some((x) => x.kind === 'curve'));
-    if (dbl && sketchMode && (!this.op || idleOp) && (!this.draw || freshDraw || this.draw.committed)) {
+    // רק אצבע (או עכבר) — עם העיפרון שתי הקשות הן פשוט ציור
+    if (dbl && sketchMode && ev.type !== 'pen' && (!this.op || idleOp) && (!this.draw || freshDraw || this.draw.committed)) {
       const hit = this.pickAt(ev.sx, ev.sy, ['face']);
       if (this.draw) this.endDraw();
       if (idleOp) this.cancelOp(true);
@@ -662,6 +663,8 @@ class App {
       this.refreshSketches(); this.refreshUI();
       return;
     }
+    // במצב סקיצה העיפרון רק מצייר — הקשה כפולה בעיפרון לא מזיזה גוף ולא מיישרת מבט
+    if (dbl && sketchMode && ev.type === 'pen') dbl = false;
     // הקשה כפולה על גוף = בחירת כל הגוף ופתיחת הזזה/סיבוב
     const moveIdle = this.op && this.op.name === 'move' && this.op.isZero();
     if (dbl && (!this.op || idleOp || moveIdle) && (!this.draw || freshDraw)) {
@@ -683,8 +686,26 @@ class App {
     }
     if (this.op) { this.opTap(ev); return; }
     if (this.tool === 'measure') { this.measureTap(ev); return; }
-    if (this.tool && SKETCH_TOOLS.includes(this.tool)) { this.drawTap(ev); return; }
+    if (this.tool && SKETCH_TOOLS.includes(this.tool)) {
+      // אצבע לא מציירת: רק העיפרון מוסיף נקודות. אצבע בוחרת קווים (לאילוצים), ועל שטח ריק יוצאת מהכלי
+      if (ev.type === 'touch') { this.fingerSketchTap(ev); return; }
+      this.drawTap(ev); return;
+    }
     this.tapSelect(ev);
+  }
+  fingerSketchTap(ev) {
+    if (this.draw) return;
+    const c = this.pickAt(ev.sx, ev.sy, ['curve']);
+    if (c) {
+      if (this.softSel) { this.sel = []; this.softSel = false; }
+      const k = this.itemKey(c); const i = this.sel.findIndex((x) => this.itemKey(x) === k);
+      if (i >= 0) this.sel.splice(i, 1); else { this.sel = this.sel.filter((x) => x.kind === 'curve'); this.sel.push(c); }
+      this.refreshSketches(); this.refreshUI(); return;
+    }
+    const S = this.scene;
+    if (!S.pickBody(ev.sx, ev.sy) && !S.pickRegion(ev.sx, ev.sy)) { this.cancelAll(); return; }
+    // על פאה/אזור: לא קורה כלום (הקשה כפולה = מבט ישר אל הפאה)
+    if (this.sel.length) { this.sel = []; this.refreshSketches(); this.refreshUI(); }
   }
   onDragStart(ev) {
     if (this.op) {
