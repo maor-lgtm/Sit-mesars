@@ -721,6 +721,11 @@ class App {
       if (ev.type === 'touch') { this.fingerSketchTap(ev); return; }
       this.drawTap(ev); return;
     }
+    // עיפרון על שטח ריק/רשת במצב מודל = נכנסים אוטומטית למצב סקיצה ומתחילים קו
+    if (ev.type === 'pen' && !this.op && !this.pickAt(ev.sx, ev.sy)) {
+      const g = this.scene.toPlane(GROUND, ev.sx, ev.sy);
+      if (g && !g.grazing) { this.sketchMode = true; this.tool = 'line'; this.sel = []; this.softSel = false; this.beginDraw(ev, 'line', false); this.setHint(this.toolHint()); this.refreshAll(); return; }
+    }
     this.tapSelect(ev);
   }
   fingerSketchTap(ev) {

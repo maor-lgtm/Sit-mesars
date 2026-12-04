@@ -39,6 +39,7 @@ export function installDraw(P) {
   P.endDraw = function () {
     if (!this.draw) return;
     this.draw = null; this.scene.clear('draft'); this.scene.beginLabels('dr:'); this.scene.endLabels('dr:');
+    if (this.sketchMode && !this.tool && !this.op) this.tool = 'line'; // נכנסנו לסקיצה מציור בעיפרון — ממשיכים עם כלי הקו
     this.setHint(this.toolHint()); this.refreshUI();
   };
 
