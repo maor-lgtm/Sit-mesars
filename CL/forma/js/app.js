@@ -460,13 +460,15 @@ class App {
   }
   onTap(ev) {
     this.closeMenu();
-    // הקשה כפולה = יישור המבט לפאה/לסקיצה שמתחת לאצבע
+    // הקשה כפולה בכל מקום = יישור המבט לציר הקרוב (X / Y / Z)
     const now = performance.now(); const lt = this._lastTap;
-    const dbl = lt && now - lt.t < 380 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 30;
+    const dbl = lt && now - lt.t < 400 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
-    if (dbl && !this.op && !this.draw && !(this.tool && SKETCH_TOOLS.includes(this.tool))) {
-      const it = this.pickAt(ev.sx, ev.sy, ['region', 'face']);
-      if (it) { this.sel = lt.sel.some((s) => this.itemKey(s) === this.itemKey(it)) ? lt.sel : [...lt.sel, it]; this.softSel = lt.soft; this.lookAtItem(it); this.refreshSketches(); this.refreshUI(); }
+    const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
+    if (dbl && !this.op && (!this.draw || freshDraw)) {
+      if (this.draw) this.endDraw();
+      this.sel = lt.sel; this.softSel = lt.soft;
+      this.scene.snapToAxis(); this.refreshSketches(); this.refreshUI();
       return;
     }
     if (this.op) { this.opTap(ev); return; }

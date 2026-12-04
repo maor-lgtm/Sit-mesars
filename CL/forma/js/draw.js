@@ -165,6 +165,7 @@ export function installDraw(P) {
   P.commitCurves = function (curves, group) {
     const D = this.draw; const sk = D.sk;
     this.pushUndo();
+    D.committed = true;
     if (D.skNew) { this.doc.sketches.push(sk); D.skNew = false; }
     if (sk.hidden) sk.hidden = false;
     const ids = [];

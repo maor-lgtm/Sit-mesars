@@ -99,6 +99,13 @@ export class Scene3D {
     const fit = box ? this.fitParams(box, V[0], V[1]) : null;
     this.animateTo(V[0], V[1], fit ? fit.c : null, fit ? fit.h : null);
   }
+  // יישור למבט הצירי הקרוב ביותר (למעלה/למטה/קדימה/אחורה/ימין/שמאל), בלי לשנות זום ומרכז
+  snapToAxis() {
+    const d = this.viewDir(); const ax = Math.abs(d.x), ay = Math.abs(d.y), az = Math.abs(d.z); const Q = Math.PI / 2;
+    if (az >= ax && az >= ay) this.animateTo(Math.round(this.yaw / Q) * Q, Math.sign(d.z) * (Q - 1e-5), null, null, 360);
+    else if (ax >= ay) this.animateTo(d.x > 0 ? 0 : Math.PI, 0, null, null, 360);
+    else this.animateTo(d.y > 0 ? Q : -Q, 0, null, null, 360);
+  }
   lookAtFrame(frame, pts) {
     const n = frame.n; const pitch = Math.asin(Math.max(-1, Math.min(1, n[2]))) * 0.9999; const yaw = Math.abs(Math.cos(pitch)) > 1e-3 ? Math.atan2(n[1], n[0]) : this.yaw;
     let c = null, h = null;
