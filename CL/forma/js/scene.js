@@ -32,7 +32,7 @@ export class Scene3D {
     const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-0.5, 0.8, 1.2); this.camera.add(key);
     const fill = new THREE.DirectionalLight(0xe3ecff, 0.35); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
     this.groups = {};
-    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'draft', 'gizmo']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
+    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
     this.lineMats = new Set(); this.labels = new Map(); this.handlers = {}; this.pointers = new Map();
     this.bodyViews = new Map(); this.sketchViews = new Map();
     this.needs = true; this.gridOn = true;

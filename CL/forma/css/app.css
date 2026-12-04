@@ -139,3 +139,6 @@ svg { display: block; }
 @media (max-width: 700px) { #oppanel { width: calc(100% - 110px); left: auto; right: 10px; transform: none; min-width: 0; } #info { display: none !important; } }
 .tool.wide { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 8px; padding: 9px 6px; }
 .tool.wide .tl { font-size: 13px; font-weight: 600; }
+.dimtxt { translate: -50% -50%; pointer-events: auto; cursor: pointer; }
+.dimtxt .dt { display: inline-block; background: rgba(255,255,255,.94); color: #2a2f3a; padding: 2px 7px; border-radius: 6px; font: 600 13px/1.25 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .02em; white-space: nowrap; box-shadow: 0 1px 4px rgba(16,24,40,.14); font-variant-numeric: tabular-nums; }
+.dimtxt .dt.lv { color: #fff; background: var(--accent); }

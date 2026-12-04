@@ -86,7 +86,9 @@ export function installDraw(P) {
       if (L > wpp * 10 && (deg < 3.5 || deg > 86.5)) {
         const horiz = Math.abs(dx) > Math.abs(dy);
         if (onLine && (horiz ? Math.abs(onLine[1] - anchor[1]) < wpp * 2 : Math.abs(onLine[0] - anchor[0]) < wpp * 2)) return { p: onLine, kind: 'on', guides };
-        if (horiz) p = [anchor[0] + Math.round(dx / inc) * inc, anchor[1]]; else p = [anchor[0], anchor[1] + Math.round(dy / inc) * inc];
+        const gs = S.gridStep || niceInc(wpp * 25); const gt = wpp * (ev.type === 'touch' ? 12 : 8);
+        const sn = (v, a0) => { const g = Math.round(v / gs) * gs; return Math.abs(g - v) < gt ? g : a0 + Math.round((v - a0) / inc) * inc; };
+        if (horiz) p = [sn(p[0], anchor[0]), anchor[1]]; else p = [anchor[0], sn(p[1], anchor[1])];
         if (onLine) { /* חיתוך עם קו קיים בכיוון הזה */ const hitp = this.rayHitLines(anchor, horiz ? [Math.sign(dx), 0] : [0, Math.sign(dy)], D.cands.lines, p, wpp * tolPx); if (hitp) p = hitp; }
         guides.push([anchor, p]);
         return { p, kind: horiz ? 'h' : 'v', guides };
@@ -96,11 +98,14 @@ export function installDraw(P) {
     // יישור לנקודות קיימות
     let ax = null, ay = null;
     for (const c of cands) { if (Math.abs(c.p[0] - p[0]) < wpp * 6 && (!ax || Math.abs(c.p[1] - p[1]) < Math.abs(ax[1] - p[1]))) ax = c.p; if (Math.abs(c.p[1] - p[1]) < wpp * 6 && (!ay || Math.abs(c.p[0] - p[0]) < Math.abs(ay[0] - p[0]))) ay = c.p; }
-    p = [Math.round(p[0] / inc) * inc, Math.round(p[1] / inc) * inc];
+    // הצמדה לקווי הרשת כשקרובים אליהם, אחרת עיגול עדין
+    const gs = S.gridStep || niceInc(wpp * 25); const gt = wpp * (ev.type === 'touch' ? 12 : 8);
+    let gx = 0;
+    p = p.map((v) => { const g = Math.round(v / gs) * gs; if (Math.abs(g - v) < gt) { gx++; return g; } return Math.round(v / inc) * inc; });
     if (ax) { p[0] = ax[0]; guides.push([ax, [...p]]); }
     if (ay) { p[1] = ay[1]; guides.push([ay, [...p]]); }
     if (ax) guides[0][1] = [...p]; if (ay) guides[guides.length - 1][1] = [...p];
-    return { p, kind: 'free', guides };
+    return { p, kind: gx === 2 && !ax && !ay ? 'grid' : 'free', guides };
   };
   P.rayHitLines = function (o, d, lines, near, tol) {
     let best = null, bd = tol;
@@ -211,6 +216,48 @@ export function installDraw(P) {
   };
 
   // ---------- טיוטה על המסך ----------
+  // מידה בסגנון שרטוט: קווי עזר, קו מידה עם חצים וטקסט לאורך הקו
+  P.dimLine = function (frame, a, b, prefix, key, text, onClick, side = 1, live = false) {
+    const S = this.scene; const L = d2(a, b); if (L < 1e-9) return;
+    const W = (p) => toWorld(frame, p[0], p[1]); const wpp = S.wpp;
+    const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; const n = [-u[1] * side, u[0] * side];
+    const off = wpp * 26, gap = wpp * 5, ext = wpp * 7, ah = Math.min(wpp * 10, L * 0.3), aw = ah * 0.42;
+    const P2 = (p, k, m = 0) => [p[0] + n[0] * k + u[0] * m, p[1] + n[1] * k + u[1] * m];
+    const A = P2(a, off), B = P2(b, off);
+    const segs = [];
+    const add = (p, q) => segs.push(...W(p), ...W(q));
+    add(P2(a, gap), P2(a, off + ext)); add(P2(b, gap), P2(b, off + ext)); add(A, B);
+    add(A, P2(a, off + aw, ah)); add(A, P2(a, off - aw, ah)); add(B, P2(b, off + aw, -ah)); add(B, P2(b, off - aw, -ah));
+    S.groups[prefix === 'dr:' ? 'draft' : 'dims'].add(S.segs(segs, live ? 0x3d6bff : 0x3a3f4b, 1.3, { depthTest: false, order: 18 }));
+    const sa = S.project(W(A)), sb = S.project(W(B)); let deg = (Math.atan2(sb[1] - sa[1], sb[0] - sa[0]) * 180) / Math.PI;
+    if (deg > 90) deg -= 180; if (deg <= -90) deg += 180;
+    const tooShort = Math.hypot(sb[0] - sa[0], sb[1] - sa[1]) < 70;
+    const mid = P2([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], off + (tooShort ? wpp * 16 : 0));
+    const el = S.label(prefix + key, `<span class="dt${live ? ' lv' : ''}" style="rotate:${(tooShort ? 0 : deg).toFixed(1)}deg">${text}</span>`, W(mid), 'dimtxt', (e) => { e.addEventListener('pointerdown', (ev) => ev.stopPropagation()); e.addEventListener('click', () => e._fn && e._fn()); });
+    el._fn = onClick;
+  };
+  // בוחר את הצד של קו המידה שפונה "החוצה" (מעלה / ימינה במסך)
+  P.dimSide = function (frame, a, b, center) {
+    const L = d2(a, b) || 1; const n = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L];
+    if (center) { const m = [(a[0] + b[0]) / 2 - center[0], (a[1] + b[1]) / 2 - center[1]]; return m[0] * n[0] + m[1] * n[1] >= 0 ? 1 : -1; }
+    const S = this.scene; const s0 = S.project(toWorld(frame, a[0], a[1])), s1 = S.project(toWorld(frame, a[0] + n[0], a[1] + n[1]));
+    const dx = s1[0] - s0[0], dy = s1[1] - s0[1];
+    return Math.abs(dy) > Math.abs(dx) * 0.3 ? (dy < 0 ? 1 : -1) : (dx > 0 ? 1 : -1);
+  };
+  // נקודות קצה ואמצע של הסקיצה הפעילה (כמו נקודות הצמדה גלויות)
+  P.sketchDots = function (sk, frame) {
+    const S = this.scene; const W = (p) => toWorld(frame, p[0], p[1]); const pts = [];
+    for (const c of sk.curves.slice(-150)) {
+      if (c.t === 'line') pts.push(c.a, c.b, [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2]);
+      else if (c.t === 'circle') pts.push(c.c);
+      else if (c.t === 'arc') { const [e0, e1] = arcEnds(c); pts.push(e0, e1, c.c); }
+    }
+    if (!pts.length) return;
+    const g = new THREE.CircleGeometry(S.wpp * 2.6, 12); const m = new THREE.MeshBasicMaterial({ color: 0x9b6bff, depthTest: false, side: THREE.DoubleSide });
+    const im = new THREE.InstancedMesh(g, m, pts.length); const o = new THREE.Object3D();
+    pts.forEach((p, i) => { o.position.set(...W(p)); o.quaternion.copy(S.camera.quaternion); o.updateMatrix(); im.setMatrixAt(i, o.matrix); });
+    im.renderOrder = 21; S.groups.draft.add(im);
+  };
   P.renderDraft = function () {
     const S = this.scene; const D = this.draw; S.clear('draft'); S.beginLabels('dr:');
     if (!D) { S.endLabels('dr:'); return; }
@@ -219,11 +266,19 @@ export function installDraw(P) {
     const last = D.pts[D.pts.length - 1]; const p = D.cur || last;
     let lbl = null;
     switch (D.tool) {
-      case 'line': if (d2(p, last) > 0) { addPoly([last, p]); lbl = { at: [(last[0] + p[0]) / 2, (last[1] + p[1]) / 2], text: fmt(d2(p, last)) + ' mm', key: 'len' }; } break;
+      case 'line': if (d2(p, last) > S.wpp * 2) { addPoly([last, p]); this.dimLine(f, last, p, 'dr:', 'len', fmt(d2(p, last)) + ' mm', () => this.liveDim(), this.dimSide(f, last, p), true); } break;
       case 'rect': case 'crect': {
         const [a, b] = D.tool === 'rect' ? [last, p] : [[2 * last[0] - p[0], 2 * last[1] - p[1]], p];
         addPoly([a, [b[0], a[1]], b, [a[0], b[1]], a]);
-        lbl = { at: [(a[0] + b[0]) / 2, Math.min(a[1], b[1])], text: `${fmt(Math.abs(b[0] - a[0]))} × ${fmt(Math.abs(b[1] - a[1]))}`, key: 'wh' }; break;
+        if (Math.abs(b[0] - a[0]) > S.wpp * 2 && Math.abs(b[1] - a[1]) > S.wpp * 2) {
+          const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]); const c = [(x0 + x1) / 2, (y0 + y1) / 2];
+          const e1 = [[x0, y0], [x1, y0]], e2 = [[x0, y1], [x1, y1]], e3 = [[x1, y0], [x1, y1]], e4 = [[x0, y0], [x0, y1]];
+          const pick = (A, B) => { const sa = S.project(toWorld(f, ...A[0].map((v, i) => (A[0][i] + A[1][i]) / 2))), sb = S.project(toWorld(f, ...B[0].map((v, i) => (B[0][i] + B[1][i]) / 2))); return sa[1] < sb[1] ? A : B; };
+          const ew = pick(e1, e2), eh = pick(e3, e4);
+          this.dimLine(f, ew[0], ew[1], 'dr:', 'w', fmt(x1 - x0) + ' mm', () => this.liveDim(), this.dimSide(f, ew[0], ew[1], c), true);
+          this.dimLine(f, eh[0], eh[1], 'dr:', 'h', fmt(y1 - y0) + ' mm', () => this.liveDim(), this.dimSide(f, eh[0], eh[1], c), true);
+        }
+        break;
       }
       case 'circle': { const r = d2(p, last); if (r > 0) { addPoly(curvePts({ t: 'circle', c: last, r })); addPoly([last, p]); lbl = { at: p, text: 'Ø ' + fmt(2 * r), key: 'dia' }; } break; }
       case 'polygon': { const r = d2(p, last); if (r > 0) { const a0 = Math.atan2(p[1] - last[1], p[0] - last[0]); const V = []; for (let i = 0; i <= D.sides; i++) V.push([last[0] + r * Math.cos(a0 + (i * 2 * Math.PI) / D.sides), last[1] + r * Math.sin(a0 + (i * 2 * Math.PI) / D.sides)]); addPoly(V); lbl = { at: p, text: `${D.sides} sides · R ${fmt(r)}`, key: 'poly' }; } break; }
@@ -233,10 +288,17 @@ export function installDraw(P) {
     }
     if (segs.length) S.groups.draft.add(S.segs(segs, 0x3d6bff, 2.6, { depthTest: false, order: 20 }));
     // נקודות שהונחו + נקודת הצמדה
-    const dots = [...D.pts.map((q) => ({ q, c: 0x3d6bff })), { q: p, c: D.snapInfo && D.snapInfo.kind !== 'free' ? 0xff8a00 : 0x3d6bff }];
-    for (const { q, c } of dots) { const m = new THREE.Mesh(new THREE.CircleGeometry(S.wpp * 4, 20), new THREE.MeshBasicMaterial({ color: c, depthTest: false, side: THREE.DoubleSide })); m.position.set(...W(q)); m.quaternion.copy(S.camera.quaternion); m.renderOrder = 22; S.groups.draft.add(m); }
+    this.sketchDots(D.sk, f);
+    const hot = D.snapInfo && D.snapInfo.kind !== 'free';
+    const dots = [...D.pts.map((q, i) => ({ q, c: 0x3d6bff, ring: i === 0 })), { q: p, c: hot ? 0xff8a00 : 0x3d6bff, big: hot }];
+    if (D.tool === 'line' && d2(p, last) > S.wpp * 2) dots.push({ q: [(last[0] + p[0]) / 2, (last[1] + p[1]) / 2], c: 0x9b6bff, small: true });
+    const disc = (q, r, c, ord) => { const m = new THREE.Mesh(new THREE.CircleGeometry(r, 24), new THREE.MeshBasicMaterial({ color: c, depthTest: false, side: THREE.DoubleSide })); m.position.set(...W(q)); m.quaternion.copy(S.camera.quaternion); m.renderOrder = ord; S.groups.draft.add(m); };
+    for (const { q, c, ring, big, small } of dots) {
+      const r = S.wpp * (small ? 2.8 : big ? 5.5 : 4.5);
+      disc(q, r, c, 22); if (ring) disc(q, r * 0.55, 0xffffff, 23);
+    }
     for (const [a, b] of (D.snapInfo && D.snapInfo.guides) || []) S.groups.draft.add(S.segs([...W(a), ...W(b)], 0xff8a00, 1.2, { dashed: true, depthTest: false, order: 19, dash: 4, gap: 4 }));
-    if (D.snapInfo && !['free', 'h', 'v'].includes(D.snapInfo.kind)) S.label('dr:snap', D.snapInfo.kind, W(p), 'snaptag');
+    if (D.snapInfo && !['free', 'h', 'v', 'grid'].includes(D.snapInfo.kind)) S.label('dr:snap', D.snapInfo.kind, W(p), 'snaptag');
     if (lbl) {
       S.label('dr:dim', lbl.text, W(lbl.at), 'dimpill live', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.liveDim()); });
     }
@@ -257,7 +319,7 @@ export function installDraw(P) {
 
   // ---------- מידות של עקומות נבחרות (עריכה) ----------
   P.renderDims = function () {
-    const S = this.scene; S.beginLabels('dm:');
+    const S = this.scene; S.beginLabels('dm:'); S.clear('dims');
     if (!this.draw && !this.op) {
       const curves = this.sel.filter((s) => s.kind === 'curve');
       const doneG = new Set();
@@ -269,17 +331,21 @@ export function installDraw(P) {
         if (grp && grp.type === 'rect' && !doneG.has(c.g)) {
           doneG.add(c.g); const ls = sk.curves.filter((x) => x.g === c.g); const xs = ls.flatMap((l) => [l.a[0], l.b[0]]), ys = ls.flatMap((l) => [l.a[1], l.b[1]]);
           const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-          pill(c.g + 'w', fmt(x1 - x0), [(x0 + x1) / 2, y0], () => this.numpad('Width', x1 - x0, 'mm', (v) => this.editRect(sk, c.g, 'w', v)));
-          pill(c.g + 'h', fmt(y1 - y0), [x1, (y0 + y1) / 2], () => this.numpad('Height', y1 - y0, 'mm', (v) => this.editRect(sk, c.g, 'h', v)));
+          const f = sk.frame; const cc = [(x0 + x1) / 2, (y0 + y1) / 2];
+          const e1 = [[x0, y0], [x1, y0]], e2 = [[x0, y1], [x1, y1]], e3 = [[x1, y0], [x1, y1]], e4 = [[x0, y0], [x0, y1]];
+          const mp = (e) => S.project(toWorld(f, (e[0][0] + e[1][0]) / 2, (e[0][1] + e[1][1]) / 2));
+          const ew = mp(e1)[1] < mp(e2)[1] ? e1 : e2, eh = mp(e3)[1] < mp(e4)[1] ? e3 : e4;
+          this.dimLine(f, ew[0], ew[1], 'dm:', c.g + 'w', fmt(x1 - x0) + ' mm', () => this.numpad('Width', x1 - x0, 'mm', (v) => this.editRect(sk, c.g, 'w', v)), this.dimSide(f, ew[0], ew[1], cc));
+          this.dimLine(f, eh[0], eh[1], 'dm:', c.g + 'h', fmt(y1 - y0) + ' mm', () => this.numpad('Height', y1 - y0, 'mm', (v) => this.editRect(sk, c.g, 'h', v)), this.dimSide(f, eh[0], eh[1], cc));
           continue;
         }
         if (grp && grp.type === 'rect') continue;
-        if (c.t === 'line') pill(c.id, fmt(d2(c.a, c.b)), [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2], () => this.numpad('Length', d2(c.a, c.b), 'mm', (v) => this.editLine(sk, c, v)));
+        if (c.t === 'line') this.dimLine(sk.frame, c.a, c.b, 'dm:', c.id, fmt(d2(c.a, c.b)) + ' mm', () => this.numpad('Length', d2(c.a, c.b), 'mm', (v) => this.editLine(sk, c, v)), this.dimSide(sk.frame, c.a, c.b));
         if (c.t === 'circle') pill(c.id, 'Ø' + fmt(2 * c.r), [c.c[0] + c.r * 0.7071, c.c[1] + c.r * 0.7071], () => this.numpad('Diameter', 2 * c.r, 'mm', (v) => { if (v <= 0) return; this.pushUndo(); c.r = v / 2; this.changed(); }));
         if (c.t === 'arc') { const m = (c.a0 + c.a1 + (c.a1 < c.a0 ? 2 * Math.PI : 0)) / 2; pill(c.id, 'R' + fmt(c.r), [c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)], () => this.numpad('Radius', c.r, 'mm', (v) => this.editArc(sk, c, v))); }
       }
     }
-    S.endLabels('dm:');
+    S.endLabels('dm:'); S.render();
   };
   P.movePt = function (sk, from, to, skip) {
     const tol = 1e-6 * (1 + Math.abs(from[0]) + Math.abs(from[1]));

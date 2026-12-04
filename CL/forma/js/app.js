@@ -467,7 +467,12 @@ class App {
     H.penUp = (ev) => { if (this.gzDrag) { this.gzDrag = null; this.opChanged(); return; } if (this.draw) this.drawUp(ev); };
     H.drawcancel = () => { this.gzDrag = null; if (this.draw && this.draw.dragMode) this.endDraw(); };
     H.undo = () => this.undo(); H.redo = () => this.redo();
-    S.onRender = () => { if (this.op && this.op.gizmo) this.placeGizmoLabels(); };
+    S.onRender = () => {
+      if (this.op && this.op.gizmo) this.placeGizmoLabels();
+      // מידות נבחרות נבנות לפי זווית/זום המצלמה — לבנות מחדש כשהמבט משתנה
+      const k = [S.yaw, S.pitch, S.viewH].map((v) => v.toFixed(4)).join('|');
+      if (k !== this._camKey) { this._camKey = k; if (!this.draw && !this.op && this.sel.some((x) => x.kind === 'curve')) this.renderDims(); }
+    };
   }
   onTap(ev) {
     this.closeMenu();
