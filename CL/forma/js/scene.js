@@ -106,8 +106,16 @@ export class Scene3D {
     else if (ax >= ay) this.animateTo(d.x > 0 ? 0 : Math.PI, 0, null, null, 360);
     else this.animateTo(d.y > 0 ? Q : -Q, 0, null, null, 360);
   }
-  lookAtFrame(frame, pts, minH) {
-    const n = frame.n; const pitch = Math.asin(Math.max(-1, Math.min(1, n[2]))) * 0.9999; const yaw = Math.abs(Math.cos(pitch)) > 1e-3 ? Math.atan2(n[1], n[0]) : this.yaw;
+  lookAtFrame(frame, pts, minH, align) {
+    // מבט ישר בדיוק: בפאה אופקית (למעלה/למטה) הסיבוב סביב Z ננעל לכפולה של 90°, כך שקצוות הגוף ישרים על המסך
+    const n = frame.n; const Q = Math.PI / 2; let pitch, yaw;
+    if (Math.abs(n[2]) > 0.9995) {
+      pitch = Math.sign(n[2]) * (Q - 1e-5);
+      // align = כיוון צלע של הפאה: נבחר סיבוב שבו הצלע אופקית/אנכית, הקרוב ביותר למבט הנוכחי
+      const a0 = align && Math.hypot(align[0], align[1]) > 1e-6 ? Math.atan2(-align[0], align[1]) : 0;
+      yaw = a0 + Math.round((this.yaw - a0) / Q) * Q;
+    }
+    else { pitch = Math.max(-Q + 1e-5, Math.min(Q - 1e-5, Math.asin(Math.max(-1, Math.min(1, n[2]))))); yaw = Math.atan2(n[1], n[0]); }
     let c = null, h = null;
     if (pts && pts.length) { const f = this.fitParams(boxOf(pts), yaw, pitch); c = f.c; h = f.h; }
     if (minH && h) h = Math.max(h, minH);

@@ -153,7 +153,10 @@ class App {
     const { frame, sk } = this.sketchFrameNow(); const pts = [];
     if (sk) for (const c of sk.curves) for (const p of curvePts(c)) pts.push(toWorld(sk.frame, p[0], p[1]));
     if (this.draw) for (const p of this.draw.pts) pts.push(toWorld(frame, p[0], p[1]));
-    this.scene.lookAtFrame(frame, pts.length ? pts : null, this.scene.viewH * 0.7); // בלי קפיצת זום קיצונית על סקיצה קטנה
+    // יישור לקצוות: לפי הפאה שעליה הסקיצה (אם יש), אחרת לפי הקו הארוך בסקיצה
+    let align = sk ? this.sketchAlign(sk) : null;
+    const face = sk && sk.bodyId && this.faceUnder(frame, sk.bodyId); if (face) align = this.faceAlign(face) || align;
+    this.scene.lookAtFrame(frame, pts.length ? pts : null, this.scene.viewH * 0.7, align); // בלי קפיצת זום קיצונית על סקיצה קטנה
   }
   async takeScreenshot() {
     const c = this.scene.screenshot();
@@ -426,11 +429,37 @@ class App {
     const bv = this.scene.bodyViews.get(it.bodyId); if (!bv) return 0;
     let a = 0; for (const t of bv.info.faces[it.face].tris) a += bv.info.triA[t]; return a;
   }
+  // כיוון הצלע החיצונית הארוכה ביותר של פאה (לפי משולשי הפאה) — ליישור המבט לקצוות הגוף
+  faceAlign(pts) {
+    const K = (p) => p.map((x) => Math.round(x * 1e3)).join(','); const cnt = new Map();
+    for (let i = 0; i < pts.length; i += 3) for (let k = 0; k < 3; k++) { const a = pts[i + k], b = pts[i + (k + 1) % 3]; const ka = K(a), kb = K(b); const key = ka < kb ? ka + '|' + kb : kb + '|' + ka; const e = cnt.get(key); if (e) e.n++; else cnt.set(key, { n: 1, a, b }); }
+    let best = null, bl = 0;
+    for (const e of cnt.values()) { if (e.n !== 1) continue; const d = [e.b[0] - e.a[0], e.b[1] - e.a[1], e.b[2] - e.a[2]]; const l = Math.hypot(...d); if (l > bl) { bl = l; best = d; } }
+    return best;
+  }
+  // משולשי הפאה של הגוף שנמצאת על מישור הסקיצה
+  faceUnder(frame, bodyId) {
+    const bv = this.scene.bodyViews.get(bodyId); if (!bv) return null; const n = frame.n, o = frame.o;
+    for (const f of bv.info.faces) {
+      const pts = []; for (const t of f.tris) for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; pts.push([bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2]]); }
+      if (pts.length < 3) continue;
+      const a = pts[0], b = pts[1], c = pts[2]; const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const cr = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const l = Math.hypot(...cr); if (!l) continue;
+      if ((cr[0] * n[0] + cr[1] * n[1] + cr[2] * n[2]) / l < 0.9999) continue;
+      if (pts.every((p) => Math.abs((p[0] - o[0]) * n[0] + (p[1] - o[1]) * n[1] + (p[2] - o[2]) * n[2]) < 1e-3)) return pts;
+    }
+    return null;
+  }
+  sketchAlign(sk) {
+    let best = null, bl = 0;
+    if (sk) for (const c of sk.curves) if (c.t === 'line') { const a = toWorld(sk.frame, c.a[0], c.a[1]), b = toWorld(sk.frame, c.b[0], c.b[1]); const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; const l = Math.hypot(...d); if (l > bl) { bl = l; best = d; } }
+    return best;
+  }
   lookAtSel() { this.lookAtItem(this.sel[0]); }
   lookAtItem(it) {
     if (!it) return;
-    if (it.kind === 'face') { const bv = this.scene.bodyViews.get(it.bodyId); const fr = frameFor(it.normal, it.point); const pts = []; for (const t of bv.info.faces[it.face].tris) for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; pts.push([bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2]]); } this.scene.lookAtFrame(fr, pts); }
-    else if (it.skId) { const sk = this.sk(it.skId); const pts = []; for (const c of sk.curves) for (const p of curvePts(c)) pts.push(toWorld(sk.frame, p[0], p[1])); this.scene.lookAtFrame(sk.frame, pts); }
+    if (it.kind === 'face') { const bv = this.scene.bodyViews.get(it.bodyId); const fr = frameFor(it.normal, it.point); const pts = []; for (const t of bv.info.faces[it.face].tris) for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; pts.push([bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2]]); } this.scene.lookAtFrame(fr, pts, null, this.faceAlign(pts)); }
+    else if (it.skId) { const sk = this.sk(it.skId); const pts = []; for (const c of sk.curves) for (const p of curvePts(c)) pts.push(toWorld(sk.frame, p[0], p[1])); this.scene.lookAtFrame(sk.frame, pts, null, this.sketchAlign(sk)); }
   }
   deleteSel() {
     if (!this.sel.length) return;
