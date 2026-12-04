@@ -28,13 +28,13 @@ const center = (mf) => { const b = mf.boundingBox(); return [0, 1, 2].map((k) =>
 const MODE = [['auto', 'Auto'], ['new', 'New body'], ['add', 'Union'], ['cut', 'Subtract']];
 
 export function installOps(P) {
-  P.startOp = function (name) {
+  P.startOp = function (name, opts) {
     this.endDraw(); if (this.op) this.cancelOp(true);
     if (this.tool && this.tool !== 'measure') this.tool = null;
     this.measure = null;
-    const op = this['op_' + name]();
+    const op = this['op_' + name](opts || {});
     if (!op) return;
-    op.name = name; this.op = op; this.hov = null;
+    op.name = name; op.auto = !!(opts && opts.auto); this.op = op; this.hov = null;
     this.setHint(''); this.opChanged();
   };
   P.cancelOp = function (silent) {
@@ -70,6 +70,20 @@ export function installOps(P) {
   P.opTap = function (ev) {
     const op = this.op;
     if (this.gizmoHit(ev)) return;
+    if (op.auto) {
+      // מצב ישיר: הקשה על אזור/פאה מוסיפה, על משהו אחר — עוברת לבחירה רגילה
+      const it = this.pickAt(ev.sx, ev.sy);
+      const ok = it && (it.kind === 'region' || (it.kind === 'face' && it.planar));
+      if (!it) { if (op.isZero()) { this.cancelOp(true); this.sel = []; this.refreshAll(); } else this.commitOp(); return; }
+      if (!ok) { this.cancelOp(true); this.sel = [it]; this.refreshAll(); return; }
+      const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
+      if (i >= 0) {
+        if (it.kind === 'face' && op.isZero()) { this.cancelOp(true); this.sel = [{ kind: 'body', bodyId: it.bodyId }]; this.refreshAll(); return; }
+        this.sel.splice(i, 1);
+        if (!this.sel.length) { this.cancelOp(true); this.refreshAll(); return; }
+      } else this.sel.push(it);
+      this.refreshSketches(); this.opChanged(); return;
+    }
     if (!op.pickKinds || !op.pickKinds.length) return;
     let it = this.pickAt(ev.sx, ev.sy, op.pickKinds.map((k) => (k === 'body' ? 'face' : k)));
     if (it && op.pickKinds.includes('body') && it.kind === 'face' && !op.pickKinds.includes('face')) it = { kind: 'body', bodyId: it.bodyId };
@@ -219,11 +233,11 @@ export function installOps(P) {
   P.cloneBodies = function () { return this.doc.bodies.map((b) => ({ ...b })); };
 
   // ======================= Extrude =======================
-  P.op_extrude = function () {
-    const me = this; let d = null; let mode = 'auto'; let sym = 'one';
+  P.op_extrude = function (opts) {
+    const me = this; let d = opts.auto ? 0 : null; let mode = 'auto'; let sym = 'one';
     const srcs = () => me.extrudeSources();
     const op = {
-      title: 'Extrude', pickKinds: ['region', 'face'],
+      title: 'Extrude', pickKinds: ['region', 'face'], isZero: () => !d,
       need: () => (srcs().length ? '' : 'Select a closed region or a flat face'),
       fields: [{ label: 'Distance', unit: 'mm', get: () => d ?? 0, set: (v) => { d = v; } }],
       chips: [{ options: [['one', 'One side'], ['sym', 'Symmetric']], get: () => sym, set: (v) => { sym = v; } }, { options: MODE, get: () => mode, set: (v) => { mode = v; } }],

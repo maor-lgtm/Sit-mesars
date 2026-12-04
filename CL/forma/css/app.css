@@ -41,7 +41,7 @@ svg { display: block; }
 #ws { position: fixed; inset: 0; }
 #vp { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 10%, #fbfcfd 0%, #eef0f4 55%, #e2e6ed 100%); touch-action: none; }
 #vp canvas.gl { position: absolute; inset: 0; touch-action: none; }
-#overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 #overlay > div { position: absolute; left: 0; top: 0; will-change: transform; }
 .pill { pointer-events: auto; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--panel); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-radius: 14px; box-shadow: var(--shadow); }
 #topbar { position: absolute; top: calc(var(--safe-t) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; z-index: 10; }

@@ -264,6 +264,8 @@ class App {
       }
     }
     this.refreshSketches(); this.refreshUI();
+    // כמו ב-Shapr3D: בחירת אזור סגור או פאה שטוחה פותחת מיד את החץ והמידה
+    if (this.sel.length && this.sel.every((x) => x.kind === 'region' || (x.kind === 'face' && x.planar))) this.startOp('extrude', { auto: true });
   }
   hover(ev) {
     if (this.draw || (this.op && this.op.noHover)) return;
@@ -287,13 +289,14 @@ class App {
   // ======================= תפריט הקשר (הצעות כלים) =======================
   renderCtx() {
     const el = $('#ctx'); el.innerHTML = '';
-    if (this.op || this.draw || !this.sel.length) { el.classList.remove('on'); return; }
+    const autoIdle = this.op && this.op.auto && this.op.isZero && this.op.isZero();
+    if ((this.op && !autoIdle) || this.draw || !this.sel.length) { el.classList.remove('on'); return; }
     const kinds = new Set(this.sel.map((s) => s.kind));
     const items = [];
     const B = (icon, label, fn, cls) => items.push(h('button', { cls: 'cbtn ' + (cls || ''), onclick: fn }, h('span', { html: I[icon] }), label));
     const only = (k) => kinds.size === 1 && kinds.has(k);
     if (only('region') || (kinds.has('region') && !kinds.has('edge') && !kinds.has('body')) || (only('face') && this.sel.every((s) => s.planar))) {
-      B('extrude', 'Extrude', () => this.startOp('extrude'), 'primary');
+      if (!autoIdle) B('extrude', 'Extrude', () => this.startOp('extrude'), 'primary');
       if (only('region')) B('revolve', 'Revolve', () => this.startOp('revolve'));
     }
     if (only('face') && this.sel.length === 1 && this.sel[0].planar) B('look', 'Look at', () => this.lookAtSel());
@@ -465,8 +468,10 @@ class App {
     const dbl = lt && now - lt.t < 400 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
-    if (dbl && !this.op && (!this.draw || freshDraw)) {
+    const idleOp = this.op && this.op.auto && this.op.isZero();
+    if (dbl && (!this.op || idleOp) && (!this.draw || freshDraw)) {
       if (this.draw) this.endDraw();
+      if (idleOp) this.cancelOp(true);
       this.sel = lt.sel; this.softSel = lt.soft;
       this.scene.snapToAxis(); this.refreshSketches(); this.refreshUI();
       return;
