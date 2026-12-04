@@ -261,6 +261,9 @@ class App {
     if (!it) { this.sel = []; this.softSel = false; }
     else {
       if (this.softSel) { this.sel = []; this.softSel = false; }
+      // אזור/פאה שטוחה אחרי בחירה של קווים/צלעות → מתחילים בחירה חדשה (וחץ אקסטרוד)
+      const ext = (x) => x.kind === 'region' || (x.kind === 'face' && x.planar);
+      if (ext(it) && this.sel.some((x) => !ext(x))) this.sel = [];
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) {
         // הקשה שנייה על פאה בחורה = בחירת כל הגוף

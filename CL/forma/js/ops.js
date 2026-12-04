@@ -135,10 +135,19 @@ export function installOps(P) {
     };
     const ball = (p, col = 0xffffff) => { const m = new THREE.Mesh(new THREE.SphereGeometry(S.wpp * 6, 20, 14), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); m.position.set(...p); m.renderOrder = 32; S.groups.gizmo.add(m); };
     if (g.kind === 'arrow') {
+      // חץ מעוצב: קו זוהר, ידית קפסולה עם חיצים כפולים, נקודת עיגון פועמת ותווית זכוכית
       const base = v3.add(g.origin, v3.mul(g.dir, g.value()));
-      const tip = arrow(base, g.dir, 0x3d6bff, 'arrow');
-      ball(base, 0x3d6bff);
-      S.label('gz:val', `${fmt(g.value(), 2)}<small>${g.unit || 'mm'}</small>`, tip, 'dimpill big', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
+      const len = S.wpp * 88; const tip = v3.add(base, v3.mul(g.dir, len));
+      S.groups.gizmo.add(S.segs([...base, ...tip], 0x3d6bff, 10, { depthTest: false, order: 29, opacity: 0.16 }));
+      S.groups.gizmo.add(S.segs([...base, ...tip], 0x4f7bff, 2.4, { depthTest: false, order: 30 }));
+      if (Math.abs(g.value()) > 1e-9) S.groups.gizmo.add(S.segs([...g.origin, ...base], 0x8aa6ff, 1.4, { depthTest: false, order: 30, dashed: true, dash: 5, gap: 4 }));
+      g.handles.push({ key: 'arrow', a: base, b: v3.add(tip, v3.mul(g.dir, S.wpp * 26)), d: g.dir, len });
+      S.label('gz:base', '<i></i>', base, 'gzbase');
+      const hEl = S.label('gz:h', '<div class="cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9.5l5-5 5 5M7 14.5l5 5 5-5"/></svg></div>', tip, 'gzh');
+      hEl._seg = [base, tip];
+      const v = g.value();
+      S.label('gz:val', `<b>${fmt(v, 2)}</b><small>${g.unit || 'mm'}</small>`, tip, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
+      this.placeGizmoLabels();
     } else if (g.kind === 'move') {
       const c = g.center; const cols = [0xe5484d, 0x30a46c, 0x3d6bff]; const ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
       ax.forEach((a, i) => arrow(c, a, cols[i], 'ax' + i, L * 0.9));
@@ -154,7 +163,16 @@ export function installOps(P) {
     }
     S.endLabels('gz:'); S.render();
   };
-  P.placeGizmoLabels = function () { };
+  // מסובב את ידית הקפסולה כך שתהיה מיושרת לכיוון החץ על המסך
+  P.placeGizmoLabels = function () {
+    const S = this.scene; const el = S.labels.get('gz:h'); if (!el || !el._seg) return;
+    const a = S.project(el._seg[0]), b = S.project(el._seg[1]);
+    const dx = b[0] - a[0], dy = b[1] - a[1]; const L = Math.hypot(dx, dy);
+    const deg = L < 4 ? 0 : (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+    const cap = el.firstChild; if (cap) cap.style.rotate = deg.toFixed(1) + 'deg';
+    const val = S.labels.get('gz:val');
+    if (val) { const nx = L < 4 ? 1 : -dy / L, ny = L < 4 ? 0 : dx / L; const sgn = nx >= 0 ? 1 : -1; val.style.translate = `calc(-50% + ${(sgn * nx * 58).toFixed(1)}px) calc(-50% + ${(sgn * ny * 58).toFixed(1)}px)`; }
+  };
   P.gzType = function () { const f = this.op && this.op.fields && this.op.fields[0]; if (f) this.numpad(f.label, f.get(), f.unit, (v) => { f.set(v); this.opChanged(); }); };
   P.gizmoHit = function (ev) {
     const g = this.gz; if (!g || !g.handles) return null; const S = this.scene;
