@@ -374,7 +374,7 @@ export class Scene3D {
   }
   beginLabels(p) { for (const [k, el] of this.labels) if (k.startsWith(p)) el._alive = false; }
   endLabels(p) { for (const [k, el] of [...this.labels]) if (k.startsWith(p) && !el._alive) { el.remove(); this.labels.delete(k); } this.needs = true; }
-  updateLabels() { for (const [, el] of this.labels) { if (!el._world) continue; const [x, y, z] = this.project(el._world); el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; el.style.visibility = z > 1 || z < -1 ? 'hidden' : ''; } }
+  updateLabels() { for (const [, el] of this.labels) { if (!el._world) continue; const [x, y, z] = this.project(el._world); el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)` + (el._rot ? ` rotate(${el._rot.toFixed(1)}deg)` : ''); el.style.visibility = z > 1 || z < -1 ? 'hidden' : ''; } }
 
   tick() {
     if (this.anim) this.anim(performance.now());

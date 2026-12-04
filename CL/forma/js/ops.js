@@ -22,6 +22,7 @@ function rotAbout(o, d, ang) {
 }
 function mul4(a, b) { const r = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) r[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return r; }
 const SVG_ARROW = '<svg viewBox="0 0 24 24"><path d="M12 1.8 L20.5 11.2 H15.2 V21.6 H8.8 V11.2 H3.5 Z" fill="#fff" stroke="#1b2130" stroke-width="1.7" stroke-linejoin="round"/></svg>';
+const SVG_DBL = '<svg viewBox="0 0 40 22"><path d="M1.6 11 L11.5 2.2 V7.4 H28.5 V2.2 L38.4 11 L28.5 19.8 V14.6 H11.5 V19.8 Z" fill="#3f6df6" stroke="#16224d" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 8.6 H27.5" stroke="#9db8ff" stroke-width="1.4" stroke-linecap="round"/></svg>';
 const SVG_ROT = '<svg viewBox="0 0 32 24"><path d="M6.5 15.5 Q16 4.5 25.5 15.5" fill="none" stroke="#1b2130" stroke-width="6.4" stroke-linecap="round"/><path d="M1.6 19.8 L5 10.2 L11.6 17.4 Z M30.4 19.8 L27 10.2 L20.4 17.4 Z" fill="#fff" stroke="#1b2130" stroke-width="1.7" stroke-linejoin="round"/><path d="M6.5 15.5 Q16 4.5 25.5 15.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>';
 function mirrorMat(o, n) {
   n = v3.norm(n); const d = 2 * v3.dot(o, n);
@@ -145,15 +146,18 @@ export function installOps(P) {
     };
     const ball = (p, col = 0xffffff) => { const m = new THREE.Mesh(new THREE.SphereGeometry(S.wpp * 6, 20, 14), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); m.position.set(...p); m.renderOrder = 32; S.groups.gizmo.add(m); };
     if (g.kind === 'arrow') {
-      // חץ בסגנון Shapr3D: חץ לבן עם מסגרת כהה, צף מעל הפאה — בלי קו מחבר
+      // ידית בסגנון Shapr3D: חץ דו-כיווני כחול שיושב על הפאה עצמה. קו מידה מקווקו דק רק כשיש מרחק
       const base = v3.add(g.origin, v3.mul(g.dir, g.value() * (g.k || 1)));
-      const ctr = v3.add(base, v3.mul(g.dir, S.wpp * 40)); const tip = v3.add(base, v3.mul(g.dir, S.wpp * 62));
+      const tip = v3.add(base, v3.mul(g.dir, S.wpp * 40));
       const act = this.gzDrag && this.gzDrag.hd && this.gzDrag.hd.key === 'arrow';
-      g.handles.push({ key: 'arrow', pt: ctr, a: base, b: tip, d: g.dir, len: S.wpp * 62 });
-      const hEl = S.label('gz:h', '<div class="ico">' + SVG_ARROW + '</div>', ctr, 'gzico gzx' + (act ? ' act' : ''));
-      hEl._seg = [base, tip]; hEl._rot0 = 90;
+      g.handles.push({ key: 'arrow', pt: base, a: base, b: tip, d: g.dir, len: S.wpp * 40 });
+      const hEl = S.label('gz:h', '<div class="ico">' + SVG_DBL + '</div>', base, 'gzico gzx' + (act ? ' act' : ''));
+      hEl._seg = [base, tip]; hEl._rot0 = 0;
+      const far = v3.len(v3.sub(base, g.origin)) > S.wpp * 4;
+      if (far) S.groups.gizmo.add(S.segs([...g.origin, ...base], 0x1b1c20, 1.3, { depthTest: false, order: 30, dashed: true, dash: 5, gap: 4 }));
       const v = g.value();
-      S.label('gz:val', `${g.tag ? `<em>${g.tag()}</em>` : ''}<b>${fmt(g.abs ? Math.abs(v) : v, 2)}</b><small>${g.unit || 'mm'}</small>`, tip, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
+      const vEl = S.label('gz:val', `${g.tag ? `<em>${g.tag()}</em>` : ''}<b>${fmt(g.abs ? Math.abs(v) : v, 2)}</b><small>${g.unit || 'mm'}</small>`, far ? v3.mul(v3.add(g.origin, base), 0.5) : base, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
+      vEl._dim = far ? [g.origin, base] : null;
       this.placeGizmoLabels();
     } else if (g.kind === 'move') {
       // ידיות בסגנון אייקונים: 3 חיצי הזזה, 3 ידיות סיבוב, כפתור Copy
@@ -204,6 +208,12 @@ export function installOps(P) {
       const ch = el.firstChild; if (ch) ch.style.rotate = deg.toFixed(1) + 'deg';
       if (k === 'gz:h') {
         const val = S.labels.get('gz:val');
+        if (val && val._dim) {
+          const p = S.project(val._dim[0]), q = S.project(val._dim[1]); const L2 = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (L2 > 110) { let a = (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI; if (a > 90) a -= 180; if (a < -90) a += 180; val.style.translate = '-50% -50%'; val._rot = a; continue; }
+          val._rot = 0;
+        }
+        if (val && !val._dim) val._rot = 0;
         if (val) { const nx = L < 4 ? 1 : -dy / L, ny = L < 4 ? 0 : dx / L; const sgn = nx >= 0 ? 1 : -1; val.style.translate = `calc(-50% + ${(sgn * nx * 58).toFixed(1)}px) calc(-50% + ${(sgn * ny * 58).toFixed(1)}px)`; }
       }
     }
