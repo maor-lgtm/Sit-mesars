@@ -74,6 +74,7 @@ export function installOps(P) {
   P.opTap = function (ev) {
     const op = this.op;
     if (this.gizmoHit(ev)) return;
+    if (op.tap) { op.tap(ev); return; }
     if (op.auto) {
       // מצב ישיר: הקשה על אזור/פאה מוסיפה, על משהו אחר — עוברת לבחירה רגילה
       const it = this.pickAt(ev.sx, ev.sy);
@@ -128,6 +129,7 @@ export function installOps(P) {
   // ---------- Gizmo ----------
   P.drawGizmo = function () {
     const S = this.scene; S.clear('gizmo'); S.beginLabels('gz:');
+    if (this.op && this.op.decorate) this.op.decorate(S);
     const g = this.op && this.op.gizmo && this.op.gizmo(); this.gz = g || null;
     if (!g) { S.endLabels('gz:'); return; }
     const L = S.wpp * 95; g.handles = [];
@@ -144,7 +146,7 @@ export function installOps(P) {
     const ball = (p, col = 0xffffff) => { const m = new THREE.Mesh(new THREE.SphereGeometry(S.wpp * 6, 20, 14), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); m.position.set(...p); m.renderOrder = 32; S.groups.gizmo.add(m); };
     if (g.kind === 'arrow') {
       // חץ מעוצב: קו זוהר, ידית קפסולה עם חיצים כפולים, נקודת עיגון פועמת ותווית זכוכית
-      const base = v3.add(g.origin, v3.mul(g.dir, g.value()));
+      const base = v3.add(g.origin, v3.mul(g.dir, g.value() * (g.k || 1)));
       const len = S.wpp * 88; const tip = v3.add(base, v3.mul(g.dir, len));
       S.groups.gizmo.add(S.segs([...base, ...tip], 0x3d6bff, 10, { depthTest: false, order: 29, opacity: 0.16 }));
       S.groups.gizmo.add(S.segs([...base, ...tip], 0x4f7bff, 2.4, { depthTest: false, order: 30 }));
@@ -240,7 +242,7 @@ export function installOps(P) {
     } else {
       const L2 = d.dx * d.dx + d.dy * d.dy || 1; const tt = (((ev.sx - d.sx) * d.dx + (ev.sy - d.sy) * d.dy) / L2) * d.L;
       const inc = nice(this.scene.wpp * 4);
-      if (g.kind === 'arrow') g.set(Math.round((d.v0 + tt) / inc) * inc);
+      if (g.kind === 'arrow') g.set(Math.round((d.v0 + tt / (g.k || 1)) / inc) * inc);
       else { const i = +d.hd.key.slice(2); const nt = [...d.v0]; nt[i] = Math.round((d.v0[i] + tt) / inc) * inc; g.setT(nt); }
     }
     this.opChanged();
@@ -517,6 +519,97 @@ export function installOps(P) {
           if (res.isEmpty()) throw new Error('Radius too large'); b.mf = res;
         }
         return { bodies, ghosts: [] };
+      },
+    };
+  };
+
+  // ======================= Fillet בסקיצה =======================
+  // הקשה על פינות (מפגש של שני קווים) → קשת משיקה ברדיוס אחד; החץ (בעיפרון) מגדיל/מקטין
+  P.op_skfillet = function () {
+    const me = this; let r = 0; const picked = []; // [{skId, key}]
+    const corners = () => {
+      const out = [];
+      for (const sk of me.doc.sketches) {
+        if (sk.hidden) continue; const m = new Map(); const K = (p) => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4);
+        for (const c of sk.curves) if (c.t === 'line' && !c.cons) for (const e of ['a', 'b']) { const k = K(c[e]); if (!m.has(k)) m.set(k, []); m.get(k).push({ c, e }); }
+        for (const [k, L] of m) {
+          if (L.length !== 2) continue;
+          const P = L[0].c[L[0].e]; const o = (x) => x.c[x.e === 'a' ? 'b' : 'a'];
+          const A = o(L[0]), B = o(L[1]); const la = Math.hypot(A[0] - P[0], A[1] - P[1]), lb = Math.hypot(B[0] - P[0], B[1] - P[1]); if (la < 1e-9 || lb < 1e-9) continue;
+          const u1 = [(A[0] - P[0]) / la, (A[1] - P[1]) / la], u2 = [(B[0] - P[0]) / lb, (B[1] - P[1]) / lb];
+          const cs = u1[0] * u2[0] + u1[1] * u2[1]; if (cs > 0.999 || cs < -0.999) continue;
+          out.push({ skId: sk.id, sk, key: k, P, L, u1, u2, la, lb, th: Math.acos(cs) });
+        }
+      }
+      return out;
+    };
+    const sel = () => { const C = corners(); return picked.map((p) => C.find((c) => c.skId === p.skId && c.key === p.key)).filter(Boolean); };
+    const geo = (c, rr) => {
+      const t = rr / Math.tan(c.th / 2); let b = [c.u1[0] + c.u2[0], c.u1[1] + c.u2[1]]; const bl = Math.hypot(b[0], b[1]); b = [b[0] / bl, b[1] / bl];
+      const dc = rr / Math.sin(c.th / 2);
+      return { t, T1: [c.P[0] + c.u1[0] * t, c.P[1] + c.u1[1] * t], T2: [c.P[0] + c.u2[0] * t, c.P[1] + c.u2[1] * t], C: [c.P[0] + b[0] * dc, c.P[1] + b[1] * dc], b };
+    };
+    const check = (S) => {
+      // כל קו: סכום הקיצורים בשני קצותיו קטן מאורכו
+      const use = new Map();
+      for (const c of S) { const g = geo(c, r); for (const x of c.L) { const k = c.skId + ':' + x.c.id; use.set(k, (use.get(k) || 0) + g.t); } }
+      for (const c of S) for (const x of c.L) { const len = Math.hypot(x.c.b[0] - x.c.a[0], x.c.b[1] - x.c.a[1]); if (use.get(c.skId + ':' + x.c.id) > len + 1e-6) throw new Error('Radius too large'); }
+    };
+    const arcOf = (g) => {
+      const a1 = Math.atan2(g.T1[1] - g.C[1], g.T1[0] - g.C[0]), a2 = Math.atan2(g.T2[1] - g.C[1], g.T2[0] - g.C[0]);
+      let sw = a2 - a1; while (sw <= 0) sw += 2 * Math.PI;
+      return sw < Math.PI ? { a0: a1, a1: a2 } : { a0: a2, a1: a1 };
+    };
+    const maxR = () => { const S = sel(); if (!S.length) return 0; return Math.min(...S.map((c) => Math.min(c.la, c.lb) * Math.tan(c.th / 2))); };
+    // פינה אחת מתוך שני קווים שנבחרו מראש
+    const pre = me.sel.filter((x) => x.kind === 'curve');
+    if (pre.length === 2 && pre[0].skId === pre[1].skId) { const C = corners().find((c) => c.skId === pre[0].skId && c.L.every((x) => pre.some((q) => q.cid === x.c.id))); if (C) { picked.push({ skId: C.skId, key: C.key }); r = nice(maxR() * 0.3); } }
+    me.sel = [];
+    return {
+      title: 'Sketch Fillet', icon: 'fillet', pickKinds: [], compact: false,
+      need: () => (picked.length ? '' : 'Tap the corners to round'),
+      fields: [{ label: 'Radius', unit: 'mm', get: () => r, set: (v) => { r = Math.max(0, v); } }],
+      isZero: () => !picked.length || !r,
+      tap: (ev) => {
+        const S = me.scene; const tol = ev.type === 'touch' ? 30 : 20; let best = null, bd = tol;
+        for (const c of corners()) { const q = S.project(toWorld(c.sk.frame, c.P[0], c.P[1])); const d = Math.hypot(q[0] - ev.sx, q[1] - ev.sy); if (d < bd) { bd = d; best = c; } }
+        if (!best) { if (picked.length && r > 0) me.commitOp(); else me.cancelAll(); return; }
+        const i = picked.findIndex((p) => p.skId === best.skId && p.key === best.key);
+        if (i >= 0) picked.splice(i, 1); else { picked.push({ skId: best.skId, key: best.key }); if (!r) r = nice(maxR() * 0.3); }
+        me.opChanged();
+      },
+      decorate: (S) => {
+        for (const c of corners()) {
+          const on = picked.some((p) => p.skId === c.skId && p.key === c.key);
+          S.label('gz:cn' + c.skId + c.key, '', toWorld(c.sk.frame, c.P[0], c.P[1]), 'skcorner' + (on ? ' on' : ''));
+        }
+      },
+      gizmo: () => {
+        const S = sel(); if (!S.length) return null; const c = S[0]; const g = geo(c, 1); const f = c.sk.frame;
+        // הידית יושבת על אמצע הקשת: מרחק מהפינה = r·(1/sin(θ/2) − 1); גרירה פנימה = רדיוס גדול יותר
+        const dir = v3.norm(v3.sub(toWorld(f, c.P[0] + g.b[0], c.P[1] + g.b[1]), toWorld(f, c.P[0], c.P[1])));
+        return { kind: 'arrow', origin: toWorld(f, c.P[0], c.P[1]), dir, k: 1 / Math.sin(c.th / 2) - 1, value: () => r, set: (v) => { r = Math.max(0, v); }, tag: () => 'R' };
+      },
+      compute: () => {
+        const S = sel(); if (!S.length || !r) return null; check(S);
+        const lines = [];
+        for (const c of S) {
+          const g = geo(c, r); const a = arcOf(g); const f = c.sk.frame;
+          const pts = curvePts({ t: 'arc', c: g.C, r, a0: a.a0, a1: a.a1 });
+          for (let i = 0; i + 1 < pts.length; i++) lines.push(...toWorld(f, ...pts[i]), ...toWorld(f, ...pts[i + 1]));
+        }
+        return { bodies: me.doc.bodies, ghosts: [], lines };
+      },
+      after: () => {
+        const S = sel(); const touched = new Set();
+        for (const c of S) {
+          const g = geo(c, r); const a = arcOf(g);
+          c.L[0].c[c.L[0].e] = g.T1; c.L[1].c[c.L[1].e] = g.T2;
+          for (const x of c.L) { touched.add(x.c.id); delete x.c.g; }
+          c.sk.curves.push({ id: me.newId('c'), t: 'arc', c: g.C, r, a0: a.a0, a1: a.a1 });
+        }
+        // אילוצי אורך/שוויון על הקווים שקוצרו כבר לא נכונים
+        for (const sk of new Set(S.map((c) => c.sk))) if (sk.rules) sk.rules = sk.rules.filter((ru) => !(['len', 'eq'].includes(ru.t) && ru.refs.some((x) => touched.has(x.split(':')[0]))));
       },
     };
   };

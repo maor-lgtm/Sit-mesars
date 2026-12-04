@@ -208,3 +208,6 @@ svg { display: block; }
 #normsk.on { display: flex; }
 #normsk span { width: 22px; height: 22px; display: grid; place-items: center; }
 #normsk svg { width: 22px; height: 22px; }
+/* פינות לפילט בסקיצה */
+.skcorner { width: 14px; height: 14px; translate: -50% -50%; border-radius: 50%; background: #fff; border: 2px solid #3d6bff; box-shadow: 0 0 0 4px rgba(61,107,255,.15); pointer-events: none; }
+.skcorner.on { background: #3d6bff; box-shadow: 0 0 0 5px rgba(61,107,255,.28); }

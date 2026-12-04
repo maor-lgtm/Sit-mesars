@@ -33,7 +33,7 @@ const TOOLS = [
   { sec: 'Sketch' },
   { k: 'line', label: 'Line', key: 'l' }, { k: 'rect', label: 'Rectangle', key: 'r' }, { k: 'crect', label: 'Center Rect' },
   { k: 'circle', label: 'Circle', key: 'c' }, { k: 'arc', label: 'Arc', key: 'a' }, { k: 'polygon', label: 'Polygon' }, { k: 'slot', label: 'Slot' }, { k: 'spline', label: 'Spline' },
-  { k: 'offset', label: 'Offset Edge', key: 'o', op: true },
+  { k: 'skfillet', label: 'Fillet', op: true }, { k: 'offset', label: 'Offset Edge', key: 'o', op: true },
   { sec: 'Model' },
   { k: 'extrude', label: 'Extrude', key: 'e', op: true }, { k: 'revolve', label: 'Revolve', op: true }, { k: 'fillet', label: 'Fillet', key: 'f', op: true }, { k: 'chamfer', label: 'Chamfer', op: true },
   { k: 'shell', label: 'Shell', op: true },

@@ -20,6 +20,7 @@ export const I = {
   point: S('<circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3"/>'),
   extrude: S('<path d="M4 17l8 4 8-4-8-4z"/><path d="M12 13V3M9 6l3-3 3 3"/>'),
   revolve: S('<path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M18 8.5a6 2.5 0 1 1-6-2.5"/><path d="M15.5 4.8L18.2 8.6 13.8 9"/>'),
+  skfillet: S('<path d="M5 19V11a6 6 0 0 1 6-6h8"/><circle cx="5" cy="19" r="1.6" fill="currentColor"/><circle cx="19" cy="5" r="1.6" fill="currentColor"/>'),
   fillet: S('<path d="M4 20V10a6 6 0 0 1 6-6h10"/><path d="M4 4h4" opacity=".4"/><path d="M4 4v4" opacity=".4"/>'),
   chamfer: S('<path d="M4 20V10l6-6h10"/><path d="M4 4h4M4 4v4" opacity=".4"/>'),
   shell: S('<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M7.5 9.2L12 7l4.5 2.2v5.6L12 17l-4.5-2.2z"/>'),
