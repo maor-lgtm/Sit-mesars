@@ -45,7 +45,9 @@ export class Scene3D {
 
   // ---------- קווים ----------
   lineMat(color, width = 1.6, opts = {}) {
-    const m = new LineMaterial({ color, linewidth: width, worldUnits: false, dashed: !!opts.dashed, dashSize: opts.dash || 5, gapSize: opts.gap || 4, transparent: !!opts.transparent || opts.opacity !== undefined, opacity: opts.opacity ?? 1, depthTest: opts.depthTest ?? true });
+    // קווים דקים: כל העוביים מוקטנים ל-60% (מינימום 0.7 פיקסל); זוהר רחב של ידיות נשאר
+    const lw = width >= 8 ? width : Math.max(0.7, width * 0.6);
+    const m = new LineMaterial({ color, linewidth: lw, worldUnits: false, dashed: !!opts.dashed, dashSize: opts.dash || 5, gapSize: opts.gap || 4, transparent: !!opts.transparent || opts.opacity !== undefined, opacity: opts.opacity ?? 1, depthTest: opts.depthTest ?? true });
     if (opts.dashed) m.defines.USE_DASH = '';
     m.toneMapped = false; m.resolution.set(this.w || 1, this.h || 1);
     this.lineMats.add(m); return m;
