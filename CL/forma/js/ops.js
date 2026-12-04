@@ -154,7 +154,7 @@ export function installOps(P) {
       const hEl = S.label('gz:h', '<div class="cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9.5l5-5 5 5M7 14.5l5 5 5-5"/></svg></div>', tip, 'gzh');
       hEl._seg = [base, tip];
       const v = g.value();
-      S.label('gz:val', `<b>${fmt(v, 2)}</b><small>${g.unit || 'mm'}</small>`, tip, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
+      S.label('gz:val', `${g.tag ? `<em>${g.tag()}</em>` : ''}<b>${fmt(g.abs ? Math.abs(v) : v, 2)}</b><small>${g.unit || 'mm'}</small>`, tip, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
       this.placeGizmoLabels();
     } else if (g.kind === 'move') {
       // ידיות בסגנון אייקונים: 3 חיצי הזזה, 3 ידיות סיבוב, כפתור Copy
@@ -479,23 +479,30 @@ export function installOps(P) {
   // ======================= Fillet / Chamfer =======================
   P.op_fillet = function () { return this.edgeOp('fillet'); };
   P.op_chamfer = function () { return this.edgeOp('chamfer'); };
-  P.edgeOp = function (kind) {
-    const me = this; let r = null;
+  // בחירת צלע: חץ אחד — גרירה החוצה = Fillet, גרירה פנימה = Chamfer
+  P.op_edge = function () { return this.edgeOp('edge'); };
+  P.edgeOp = function (kind0) {
+    const me = this; const both = kind0 === 'edge'; let r = both ? 0 : null; let kind = both ? 'fillet' : kind0;
     const edges = () => me.sel.filter((s) => s.kind === 'edge');
+    const signed = () => (kind === 'chamfer' ? -(r || 0) : r || 0);
+    const setSigned = (v) => { if (v < 0) { kind = 'chamfer'; r = -v; } else { if (v > 0) kind = 'fillet'; r = v; } };
     return {
-      title: kind === 'fillet' ? 'Fillet' : 'Chamfer', pickKinds: ['edge'],
+      get title() { return kind === 'fillet' ? 'Fillet' : 'Chamfer'; }, get icon() { return kind; }, pickKinds: ['edge'],
       need: () => (edges().length ? '' : 'Tap the edges to round'),
-      fields: [{ label: kind === 'fillet' ? 'Radius' : 'Distance', unit: 'mm', get: () => r ?? 0, set: (v) => { r = Math.max(0, v); } }],
+      fields: [{ get label() { return kind === 'fillet' ? 'Radius' : 'Distance'; }, unit: 'mm', get: () => r ?? 0, set: (v) => { r = Math.max(0, v); } }],
+      chips: both ? [{ options: [['fillet', 'Fillet'], ['chamfer', 'Chamfer']], get: () => kind, set: (v) => { kind = v; } }] : undefined,
+      isZero: both ? () => !r : undefined,
       gizmo: () => {
         const e = edges()[0]; if (!e) return null; const b = me.body(e.bodyId); if (!b) return null;
         const c = center(b.mf); const ed = e.edge.kind === 'line' ? v3.norm(v3.sub(e.edge.b, e.edge.a)) : e.edge.ax;
         let dir = v3.sub(e.point, c); dir = v3.norm(v3.sub(dir, v3.mul(ed, v3.dot(dir, ed))));
+        if (both) return { kind: 'arrow', origin: e.point, dir, value: () => signed(), set: (v) => setSigned(v), tag: () => (r ? (kind === 'fillet' ? 'Fillet' : 'Chamfer') : 'Fillet ↑ · Chamfer ↓'), abs: true };
         return { kind: 'arrow', origin: e.point, dir, value: () => r || 0, set: (v) => { r = Math.max(0, v); } };
       },
       compute: () => {
         const E = edges(); if (!E.length) return null;
         if (r === null) r = nice(me.modelSize() * 0.03);
-        if (r <= 0) return null;
+        if (!r || r <= 0) return null;
         const bodies = me.cloneBodies();
         const byBody = new Map(); for (const e of E) { if (!byBody.has(e.bodyId)) byBody.set(e.bodyId, []); byBody.get(e.bodyId).push(e); }
         for (const [bid, list] of byBody) {

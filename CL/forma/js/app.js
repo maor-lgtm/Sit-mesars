@@ -300,6 +300,7 @@ class App {
     this.refreshSketches(); this.refreshUI();
     // כמו ב-Shapr3D: בחירת אזור סגור או פאה שטוחה פותחת מיד את החץ והמידה
     if (this.sel.length && this.sel.every((x) => x.kind === 'region' || (x.kind === 'face' && x.planar))) this.startOp('extrude', { auto: true });
+    else if (this.sel.length && this.sel.every((x) => x.kind === 'edge')) this.startOp('edge', { auto: true });
   }
   hover(ev) {
     if (this.draw || (this.op && this.op.noHover)) return;
