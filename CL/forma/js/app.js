@@ -201,7 +201,7 @@ class App {
         h('button', { cls: 'pmore', html: I.more, onclick: (e) => { e.stopPropagation(); this.projectMenu(p, e.currentTarget); } }))));
     el.append(
       h('header', {}, h('div', { cls: 'brand' }, h('span', { cls: 'logo', html: I.logo }), h('b', {}, 'Forma')),
-        h('div', { cls: 'hact' }, h('button', { cls: 'btn ghost', onclick: () => this.importProjectFile() }, h('span', { html: I.import }), 'Import'))),
+        h('div', { cls: 'hact' }, h('button', { cls: 'btn ghost', onclick: () => this.importAny(true) }, h('span', { html: I.import }), 'Open / Import'))),
       h('h1', {}, 'Your designs'), grid, h('footer', {}, `Forma v${VERSION}`));
   }
   projectMenu(p, anchor) {
@@ -512,10 +512,19 @@ class App {
     this.menu(anchor, [
       { icon: 'export', label: 'Export STEP (CAD)', fn: () => this.exportSTEP() },
       { icon: 'export', label: 'Export STL (3D print)', fn: () => this.exportSTL() },
-      { icon: 'export', label: 'Export design file (.forma)', fn: () => this.download(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
+      { icon: 'export', label: 'Save design file (.forma)', fn: () => this.saveFile(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
       { sep: 1 },
-      { icon: 'import', label: 'Import STL as body', fn: () => this.importSTL() },
+      { icon: 'import', label: 'Import STEP / IGES / STL', fn: () => this.importAny() },
     ]);
+  }
+  // שמירה: באייפד נפתח חלון השיתוף → "שמור בקבצים" → כל תיקייה, כולל OneDrive/SharePoint/Google Drive/שרת SMB של החברה
+  async saveFile(blob, name) {
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    const touch = navigator.maxTouchPoints > 0;
+    if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e && e.name === 'AbortError') return false; }
+    }
+    this.download(blob, name); return true;
   }
   download(blob, name) {
     const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
@@ -524,7 +533,7 @@ class App {
     const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
     const list = this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));
     if (!list.length) { this.toast('Nothing to export'); return; }
-    this.download(toSTL(list.map((b) => b.mf)), this.doc.name + '.stl');
+    this.saveFile(toSTL(list.map((b) => b.mf)), this.doc.name + '.stl');
   }
   exportBodies() {
     const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
@@ -532,17 +541,53 @@ class App {
   }
   exportSTEP() {
     const list = this.exportBodies(); if (!list.length) { this.toast('Nothing to export'); return; }
-    try { const r = toSTEP(list, this.doc.name || 'Forma'); this.download(r.blob, (this.doc.name || 'Forma') + '.step'); this.toast(`STEP exported · ${list.length} bod${list.length > 1 ? 'ies' : 'y'}`); }
+    try { const r = toSTEP(list, this.doc.name || 'Forma'); this.saveFile(r.blob, (this.doc.name || 'Forma') + '.step'); }
     catch (e) { console.error(e); this.toast('STEP export failed'); }
   }
-  pickFile(accept) { return new Promise((res) => { const i = h('input', { type: 'file', accept, style: { display: 'none' }, onchange: () => { res(i.files[0] || null); i.remove(); } }); document.body.append(i); i.click(); }); }
-  async importSTL() {
-    const f = await this.pickFile('.stl,model/stl'); if (!f) return;
+  pickFile(accept) { return new Promise((res) => { const i = h('input', { type: 'file', ...(accept ? { accept } : {}), style: { display: 'none' }, onchange: () => { res(i.files[0] || null); i.remove(); } }); document.body.append(i); i.click(); }); }
+  async importSTL(file) {
+    const f = file || await this.pickFile('.stl,model/stl'); if (!f) return;
     try { const mf = meshFromTriangles(parseSTL(await f.arrayBuffer())); if (mf.isEmpty()) throw new Error('empty'); this.pushUndo(); this.doc.bodies.push({ id: this.newId('b'), name: f.name.replace(/\.[^.]+$/, ''), mf }); this.changed(); this.scene.fit(this.modelBox()); }
     catch (e) { this.toast('This STL is not a closed solid'); }
   }
-  async importProjectFile() {
-    const f = await this.pickFile('.forma,application/json'); if (!f) return;
+  // פתיחה מכל מקום (כולל כונן החברה דרך "קבצים"): .forma / .step / .stp / .iges / .stl
+  async importAny(fromHome) {
+    const f = await this.pickFile(''); if (!f) return;
+    const ext = (f.name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase() || '';
+    if (ext === 'forma' || ext === 'json') return this.importProjectFile(f);
+    if (!['step', 'stp', 'iges', 'igs', 'stl'].includes(ext)) { this.toast('Supported: STEP, IGES, STL, .forma'); return; }
+    if (fromHome || !this.doc || this.ws.style.display === 'none') { await this.newProject(); this.doc.name = f.name.replace(/\.[^.]+$/, ''); this.refreshUI(); }
+    if (ext === 'stl') return this.importSTL(f);
+    return this.importCAD(f, ext.startsWith('i') ? 'iges' : 'step');
+  }
+  occtRead(format, buffer) {
+    return new Promise((res, rej) => {
+      if (!this._occt) this._occt = new Worker('lib/occt/worker.js');
+      const w = this._occt; w.onmessage = (e) => (e.data.ok ? res(e.data.result) : rej(new Error(e.data.error))); w.onerror = (e) => rej(new Error(e.message || 'worker'));
+      w.postMessage({ format, buffer }, [buffer.buffer]);
+    });
+  }
+  async importCAD(f, format) {
+    this.toast('Reading ' + f.name + '…', 60000);
+    let r; try { r = await this.occtRead(format, new Uint8Array(await f.arrayBuffer())); } catch (e) { console.error(e); this.toast('Could not read this file'); return; }
+    if (!r || !r.success || !r.meshes || !r.meshes.length) { this.toast('No solids found in this file'); return; }
+    const added = []; let bad = 0;
+    r.meshes.forEach((m, i) => {
+      try {
+        const P = m.attributes.position.array; const I0 = m.index ? m.index.array : null; const nt = I0 ? I0.length / 3 : P.length / 9;
+        const tri = new Float32Array(nt * 9);
+        for (let t = 0; t < nt * 3; t++) { const v = I0 ? I0[t] : t; tri[t * 3] = P[v * 3]; tri[t * 3 + 1] = P[v * 3 + 1]; tri[t * 3 + 2] = P[v * 3 + 2]; }
+        const mf = meshFromTriangles(tri); if (mf.isEmpty()) throw new Error('open');
+        const col = m.color ? '#' + m.color.map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('') : undefined;
+        added.push({ id: this.newId('b'), name: (m.name && !/translator/i.test(m.name) ? m.name : '') || f.name.replace(/\.[^.]+$/, '') + (r.meshes.length > 1 ? ' ' + (i + 1) : ''), mf, color: col });
+      } catch (e) { bad++; }
+    });
+    if (!added.length) { this.toast('The shapes in this file are not closed solids'); return; }
+    this.pushUndo(); this.doc.bodies.push(...added); this.changed(); this.scene.fit(this.modelBox());
+    this.toast(`Imported ${added.length} bod${added.length > 1 ? 'ies' : 'y'}` + (bad ? ` · ${bad} skipped (not closed)` : ''));
+  }
+  async importProjectFile(file) {
+    const f = file || await this.pickFile('.forma,application/json'); if (!f) return;
     try { const j = JSON.parse(await f.text()); j.id = 'd' + Date.now().toString(36); const doc = this.fromJSON(j); this.openDoc(doc, true); }
     catch (e) { this.toast('Could not read this file'); }
   }
