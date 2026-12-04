@@ -6,6 +6,7 @@ import { I } from './icons.js';
 import { store } from './store.js';
 import { installDraw } from './draw.js';
 import { installOps } from './ops.js';
+import { installCons } from './constraints.js';
 import { VERSION } from './version.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
@@ -87,6 +88,7 @@ class App {
     this.tool = null; this.measure = null; this.sel = []; this.softSel = false; this.setHint('');
     this.refreshAll();
   }
+  isSketchTool(k) { return SKETCH_TOOLS.includes(k); }
   pickTool(k) {
     if (k === 'select') { this.cancelAll(); return; }
     const t = TOOLS.find((x) => x.k === k);
@@ -227,7 +229,7 @@ class App {
     if (!this.doc) return;
     $('#docname').textContent = this.doc.name;
     $('#bUndo').disabled = !this.undoStack.length && !this.op && !this.draw; $('#bRedo').disabled = !this.redoStack.length;
-    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims();
+    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims(); this.renderCons();
     if (this.itemsOpen) this.renderItems();
     if (this.op) this.renderOp();
   }
@@ -319,7 +321,7 @@ class App {
     }
     if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
-    if (only('curve')) { B('construction', 'Construction', () => this.toggleConstruction()); if (this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel()); }
+    if (only('curve') && this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel());
     if (only('region')) B('look', 'Look at', () => this.lookAtSel());
     B('trash', 'Delete', () => this.deleteSel(), 'danger');
     el.append(...items); el.classList.add('on');
@@ -588,6 +590,7 @@ function curveOnLoops(c, loops) {
 
 installDraw(App.prototype);
 installOps(App.prototype);
+installCons(App.prototype);
 export const app = new App();
 window.__app = app;
 app.start().catch((e) => { console.error(e); document.body.append(h('pre', { style: { padding: '20px', color: '#b00' } }, String(e.stack || e))); });

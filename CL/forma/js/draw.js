@@ -369,13 +369,14 @@ export function installDraw(P) {
   };
   P.movePt = function (sk, from, to, skip) {
     const tol = 1e-6 * (1 + Math.abs(from[0]) + Math.abs(from[1]));
+    const src = skip; const loose = src && src.loose;
     for (const c of sk.curves) {
-      if (c === skip) continue;
+      if (c === skip || c.lock || (loose || c.loose) && src) continue;
       if (c.t === 'line') { if (d2(c.a, from) < tol) c.a = [...to]; if (d2(c.b, from) < tol) c.b = [...to]; }
     }
   };
   P.editLine = function (sk, c, L) {
-    if (!(L > 0)) return; this.pushUndo();
+    if (!(L > 0)) return; if (c.lock) { this.toast('This curve is locked'); return; } this.pushUndo();
     const d = d2(c.a, c.b); const nb = [c.a[0] + ((c.b[0] - c.a[0]) * L) / d, c.a[1] + ((c.b[1] - c.a[1]) * L) / d];
     // אם הקו הוא צלע של מלבן/מקבילית — גם הצלע שממול זזה ונשארת באותו אורך
     const tol = 1e-6 * (1 + d); const lines = sk.curves.filter((x) => x.t === 'line' && x !== c);
