@@ -125,7 +125,7 @@ export function toSWMacro(doc, res) {
         }
         S.push('  AddFeat nf');
       }
-    } else { ok = false; if (f.type === 'import') warn.push(`${f.name}: imported body cannot be rebuilt by the macro — import the original STEP in SolidWorks`); }
+    } else { ok = false; if (f.type === 'import') warn.push(`${f.name}: imported body cannot be rebuilt by the macro — import the original STEP in SolidWorks`); else if (!['sketch'].includes(f.type)) warn.push(`${f.name}: ${f.type} is not supported by the macro yet — recreate it in SolidWorks`); }
     S.push('  Exit Sub', 'EH:', '  Warn Err.Description', '  Resume Next', 'End Sub', '');
     if (ok) { subs.push(...S); calls.push(`  ${name}`); done.add(f.id); }
   }

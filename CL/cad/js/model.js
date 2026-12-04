@@ -320,7 +320,34 @@ export function rebuild(doc, opts = {}) {
   const errors = new Map();
   const consumed = new Set();
   const trash = [];
+  let bodies = [];
   let body = M.Manifold.compose([]);
+  const recompose = () => {
+    if (body && !bodies.includes(body)) trash.push(body);
+    body = bodies.length === 0 ? M.Manifold.compose([]) : bodies.length === 1 ? bodies[0] : M.Manifold.compose(bodies);
+  };
+  const bbOverlap = (a, b, eps) => a.min.every((v, i) => v <= b.max[i] + eps) && a.max.every((v, i) => v >= b.min[i] - eps);
+  const applyTool = (t, newBody) => {
+    const tb = t.tool.boundingBox(); const eps = 1e-6 * scale;
+    const hit = (b) => bbOverlap(b.boundingBox(), tb, eps);
+    if (t.op === 'cut') {
+      bodies = bodies.map((b) => { if (!hit(b)) return b; const r = b.subtract(t.tool); trash.push(b); return r; }).filter((b) => { if (b.isEmpty()) { trash.push(b); return false; } return true; });
+    } else if (newBody || !bodies.some(hit)) {
+      bodies.push(t.tool.translate([0, 0, 0]));
+    } else {
+      const hits = bodies.filter(hit);
+      const u = M.Manifold.union([t.tool, ...hits]);
+      hits.forEach((h) => trash.push(h));
+      bodies = bodies.filter((b) => !hits.includes(b)).concat([u]);
+    }
+    recompose();
+  };
+  // גוף לפי נקודה (הקטן ביותר שתיבתו מכילה את הנקודה)
+  const bodyAt = (pt) => {
+    let best = -1, bv = Infinity;
+    bodies.forEach((b, i) => { const bb = b.boundingBox(); const e = 1e-3 * scale; if (pt.every((v, k) => v >= bb.min[k] - e && v <= bb.max[k] + e)) { const vol = [0, 1, 2].reduce((a, k) => a * (bb.max[k] - bb.min[k] + 1e-9), 1); if (vol < bv) { bv = vol; best = i; } } });
+    return best;
+  };
   const limit = opts.upto ?? (doc.rollback ?? doc.features.length);
   const list = doc.features.slice(0, limit);
   if (opts.extra) list.push(opts.extra);
@@ -343,7 +370,18 @@ export function rebuild(doc, opts = {}) {
         continue;
       }
       let ftools = [];
-      if (f.type === 'import') {
+      if (f.type === 'pushpull') {
+        const fr = f.face; const d = +f.dist || 0;
+        if (Math.abs(d) < 1e-6) throw new Error('zeroDist');
+        const cs = new M.CrossSection(f.face.loops, 'EvenOdd');
+        const ex = cs.extrude(Math.abs(d)).translate([0, 0, d < 0 ? d : 0]);
+        const tool = ex.transform(frameMat(fr)); cs.delete(); ex.delete();
+        ftools = [{ tool, op: d < 0 ? 'cut' : 'add' }];
+      } else if (f.type === 'loft' || f.type === 'sweep') {
+        const tool = f.type === 'loft' ? loftTool(f, sketches, frames) : sweepTool(f, sketches, frames);
+        if (f.type === 'loft') { consumed.add(f.a); consumed.add(f.b); } else { consumed.add(f.profile); consumed.add(f.path); }
+        ftools = [{ tool, op: f.op === 'cut' ? 'cut' : 'add' }];
+      } else if (f.type === 'import') {
         // גוף מיובא (STEP/STL): רשתות שמורות כ-base64
         for (const part of f.parts || []) {
           const mesh = new M.Mesh({ numProp: 3, vertProperties: b64ToF32(part.v), triVerts: b64ToU32(part.t) });
@@ -402,10 +440,33 @@ export function rebuild(doc, opts = {}) {
         }
         for (const m of mats) for (const s of src) ftools.push({ tool: s.tool.transform(m), op: s.op });
       }
-      for (const t of ftools) {
-        const nb = applyOp(body, t.tool, t.op);
-        trash.push(body);
-        body = nb;
+      if (f.type === 'move' || f.type === 'combine' || f.type === 'shell') {
+        // פעולות על גופים קיימים
+        if (!bodies.length) throw new Error('noBody');
+        if (f.type === 'move') {
+          const i = f.pick ? bodyAt(f.pick) : 0; if (i < 0) throw new Error('noBody');
+          const m = moveMatrix(f);
+          const moved = bodies[i].transform(m);
+          if (f.copy) bodies.push(moved); else { trash.push(bodies[i]); bodies[i] = moved; }
+          ftools = [{ tool: moved.translate([0, 0, 0]), op: 'add', moved: true }];
+        } else if (f.type === 'combine') {
+          const i = f.main ? bodyAt(f.main) : 0; if (i < 0) throw new Error('noBody');
+          const others = (f.tools || []).map(bodyAt).filter((j) => j >= 0 && j !== i);
+          if (!others.length) throw new Error('noSeed');
+          const main = bodies[i]; const tl = others.map((j) => bodies[j]);
+          const res = f.mode === 'subtract' ? M.Manifold.difference([main, ...tl]) : f.mode === 'common' ? M.Manifold.intersection([main, ...tl]) : M.Manifold.union([main, ...tl]);
+          const drop = new Set([i, ...others]);
+          bodies.forEach((b, k) => drop.has(k) && trash.push(b));
+          bodies = bodies.filter((_, k) => !drop.has(k)).concat(res.isEmpty() ? [] : [res]);
+        } else {
+          const i = f.pick ? bodyAt(f.pick) : 0; if (i < 0) throw new Error('noBody');
+          const tool = shellTool(bodies[i], f);
+          const r = bodies[i].subtract(tool); trash.push(bodies[i]); bodies[i] = r;
+          ftools = [{ tool, op: 'cut' }];
+        }
+        recompose();
+      } else {
+        for (const t of ftools) applyTool(t, !!f.newBody);
       }
       if (f.type === 'extrude' && f.op === 'cut' || f.type === 'revolve' && f.op === 'cut') {
         // חיתוך שלא חתך כלום = שגיאה כמו בסולידוורקס
@@ -418,12 +479,13 @@ export function rebuild(doc, opts = {}) {
     }
   }
   for (const t of trash) try { t.delete(); } catch (e) { /* */ }
-  return { body, frames, sketches, tools, errors, consumed, previewTools };
+  return { body, bodies: bodies.slice(), frames, sketches, tools, errors, consumed, previewTools };
 }
 
 export function freeResult(res) {
   if (!res) return;
   try { res.body.delete(); } catch (e) { /* */ }
+  if (res.bodies && res.bodies.length > 1) for (const b of res.bodies) try { b.delete(); } catch (e) { /* */ }
   for (const [, arr] of res.tools) for (const t of arr) try { t.tool.delete(); } catch (e) { /* */ }
 }
 
@@ -544,4 +606,154 @@ export function weldMesh(pos, idx) {
     tri[k] = j;
   }
   return { v: f32ToB64(out), t: u32ToB64(tri), nTri: n / 3 };
+}
+
+// ---------- Move / Copy ----------
+export function moveMatrix(f) {
+  let m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  if (f.rot && Math.abs(+f.rot.angle || 0) > 1e-9) m = rotAbout(f.rot.center || [0, 0, 0], v3.norm(f.rot.axis || [0, 1, 0]), ((+f.rot.angle) * Math.PI) / 180);
+  const t = f.t || [0, 0, 0];
+  m[12] += t[0]; m[13] += t[1]; m[14] += t[2];
+  return m;
+}
+
+// ---------- Shell לחלקים פריזמטיים (פרופיל קבוע לאורך ציר) ----------
+function shellTool(b, f) {
+  const th = Math.max(1e-3, +f.t || 1);
+  const mesh = meshOf(b); const nt = mesh.tris.length / 3;
+  const normals = []; for (let t = 0; t < nt; t++) normals.push(triNormal(mesh, t));
+  const cands = [];
+  if (f.open && f.open.length) cands.push(v3.norm(f.open[0].n));
+  cands.push([0, 0, 1], [0, 1, 0], [1, 0, 0]);
+  for (const n of normals) if (!cands.some((c) => Math.abs(v3.dot(c, n)) > 0.9999)) cands.push(n);
+  const vol = b.volume();
+  for (const ax of cands) {
+    if (!normals.every((n) => { const d = Math.abs(v3.dot(n, ax)); return d > 0.9999 || d < 1e-4; })) continue;
+    // מסגרת שבה הציר הוא Z
+    const X = v3.norm(Math.abs(ax[0]) < 0.9 ? v3.cross([1, 0, 0], ax) : v3.cross([0, 1, 0], ax)); const Y = v3.cross(ax, X);
+    const toL = [X[0], Y[0], ax[0], 0, X[1], Y[1], ax[1], 0, X[2], Y[2], ax[2], 0, 0, 0, 0, 1];
+    const toW = [...X, 0, ...Y, 0, ...ax, 0, 0, 0, 0, 1];
+    const loc = b.transform(toL); const bb = loc.boundingBox(); const z0 = bb.min[2], z1 = bb.max[2];
+    const sec = loc.slice((z0 + z1) / 2);
+    const area = sec.area();
+    if (Math.abs(area * (z1 - z0) - vol) > 0.01 * vol) { loc.delete(); sec.delete(); continue; }
+    const inner = sec.offset(-th, 'Miter');
+    if (inner.isEmpty()) { loc.delete(); sec.delete(); throw new Error('shellThin'); }
+    let a = z0 + th, c = z1 - th;
+    for (const o of f.open || []) { const s2 = v3.dot(v3.norm(o.n), ax); if (s2 > 0.5) c = z1 + 1; else if (s2 < -0.5) a = z0 - 1; }
+    if (c <= a) throw new Error('shellThin');
+    const ex = inner.extrude(c - a).translate([0, 0, a]);
+    const tool = ex.transform(toW);
+    loc.delete(); sec.delete(); inner.delete(); ex.delete();
+    return tool;
+  }
+  throw new Error('shellShape');
+}
+
+// ---------- Loft / Sweep: בניית רשת מטבעות ----------
+function loopOf(sk, fr) {
+  const { loops } = sk.profiles(128);
+  if (!loops.length) throw new Error('noProfile');
+  let best = loops[0], ba = 0;
+  for (const l of loops) { let A = 0; for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; A += p[0] * q[1] - q[0] * p[1]; } if (Math.abs(A) > ba) { ba = Math.abs(A); best = l; } }
+  let A = 0; for (let i = 0; i < best.length; i++) { const p = best[i], q = best[(i + 1) % best.length]; A += p[0] * q[1] - q[0] * p[1]; }
+  const pts2 = A < 0 ? best.slice().reverse() : best;
+  return { pts2, world: pts2.map(([x, y]) => toWorld(fr, x, y)) };
+}
+function resampleClosed(pts, n) {
+  const L = [0]; for (let i = 1; i <= pts.length; i++) L.push(L[i - 1] + v3.len(v3.sub(pts[i % pts.length], pts[i - 1])));
+  const tot = L[L.length - 1]; const out = []; let j = 0;
+  for (let k = 0; k < n; k++) {
+    const s = (tot * k) / n; while (L[j + 1] < s && j < pts.length - 1) j++;
+    const a = pts[j], b = pts[(j + 1) % pts.length]; const tt = (s - L[j]) / Math.max(1e-12, L[j + 1] - L[j]);
+    out.push(v3.add(a, v3.mul(v3.sub(b, a), tt)));
+  }
+  return out;
+}
+function meshFromRings(rings, capA2, capB2) {
+  // rings: מערך טבעות (כל אחת n נקודות), capA2/capB2: נקודות דו-ממדיות לטריאנגולציה של המכסים
+  const n = rings[0].length, R = rings.length;
+  const pos = []; for (const r of rings) for (const p of r) pos.push(...p);
+  const tris = [];
+  for (let i = 0; i < R - 1; i++) for (let k = 0; k < n; k++) {
+    const a = i * n + k, b = i * n + (k + 1) % n, c = (i + 1) * n + k, d = (i + 1) * n + (k + 1) % n;
+    tris.push(a, b, d, a, d, c);
+  }
+  const capTris = (pts2, off, flip) => { const tr = M.triangulate([pts2]); for (const t of tr) { if (flip) tris.push(off + t[0], off + t[2], off + t[1]); else tris.push(off + t[0], off + t[1], off + t[2]); } };
+  capTris(capA2, 0, true); capTris(capB2, (R - 1) * n, false);
+  let mesh = new M.Mesh({ numProp: 3, vertProperties: Float32Array.from(pos), triVerts: Uint32Array.from(tris) });
+  mesh.merge();
+  let man;
+  try { man = new M.Manifold(mesh); } catch (e) { throw new Error('loftFail'); }
+  if (man.volume() < 0) {
+    for (let i = 0; i < tris.length; i += 3) { const t = tris[i + 1]; tris[i + 1] = tris[i + 2]; tris[i + 2] = t; }
+    mesh = new M.Mesh({ numProp: 3, vertProperties: Float32Array.from(pos), triVerts: Uint32Array.from(tris) }); mesh.merge();
+    man = new M.Manifold(mesh);
+  }
+  return man;
+}
+function loftTool(f, sketches, frames) {
+  const ska = sketches.get(f.a), skb = sketches.get(f.b);
+  if (!ska || !skb) throw new Error('missingSketch');
+  const A = loopOf(ska, frames.get(f.a)), B = loopOf(skb, frames.get(f.b));
+  const n = 96;
+  const ra = resampleClosed(A.world, n); let rb = resampleClosed(B.world, n);
+  // אותו כיוון סיבוב ביחס לכיוון הלופט
+  const ca = ra.reduce((s, p) => v3.add(s, p), [0, 0, 0]).map((v) => v / n), cb = rb.reduce((s, p) => v3.add(s, p), [0, 0, 0]).map((v) => v / n);
+  const nrm = (r, c) => { let acc = [0, 0, 0]; for (let i = 0; i < r.length; i++) acc = v3.add(acc, v3.cross(v3.sub(r[i], c), v3.sub(r[(i + 1) % r.length], c))); return acc; };
+  if (v3.dot(nrm(ra, ca), nrm(rb, cb)) < 0) rb = rb.reverse();
+  // יישור נקודת ההתחלה (מינימום מרחק כולל)
+  let bestS = 0, bd = Infinity;
+  for (let sft = 0; sft < n; sft++) { let d = 0; for (let i = 0; i < n; i += 4) d += v3.len(v3.sub(v3.sub(ra[i], ca), v3.sub(rb[(i + sft) % n], cb))); if (d < bd) { bd = d; bestS = sft; } }
+  rb = rb.map((_, i) => rb[(i + bestS) % n]);
+  const fa = frames.get(f.a), fb = frames.get(f.b);
+  const to2 = (fr, p) => { const l = toLocal(fr, p); return [l[0], l[1]]; };
+  return meshFromRings([ra, rb], ra.map((p) => to2(fa, p)), rb.map((p) => to2(fb, p)));
+}
+function pathOf(sk, fr) {
+  // שרשור קווים/קשתות למסלול רציף
+  const ents = sk.entities.filter((e) => (e.t === 'line' || e.t === 'arc') && !e.ref);
+  if (!ents.length) throw new Error('noPath');
+  const segs = ents.map((e) => ({ e, a: e.a, b: e.b, pts: sk.polyline(e, 48) }));
+  const deg = new Map(); for (const g of segs) { deg.set(g.a, (deg.get(g.a) || 0) + 1); deg.set(g.b, (deg.get(g.b) || 0) + 1); }
+  let start = segs[0].a; for (const [k, v] of deg) if (v === 1) { start = k; break; }
+  const used = new Set(); const out = []; let cur = start;
+  for (let it = 0; it < segs.length; it++) {
+    const g = segs.find((x) => !used.has(x) && (x.a === cur || x.b === cur)); if (!g) break;
+    used.add(g); const pts = g.a === cur ? g.pts : g.pts.slice().reverse();
+    for (let i = out.length ? 1 : 0; i < pts.length; i++) out.push(toWorld(fr, pts[i][0], pts[i][1]));
+    cur = g.a === cur ? g.b : g.a;
+  }
+  // דילול נקודות כפולות
+  return out.filter((p, i) => i === 0 || v3.len(v3.sub(p, out[i - 1])) > 1e-6);
+}
+function sweepTool(f, sketches, frames) {
+  const skp = sketches.get(f.profile), skr = sketches.get(f.path);
+  if (!skp || !skr) throw new Error('missingSketch');
+  const fp = frames.get(f.profile);
+  const prof = loopOf(skp, fp);
+  const path = pathOf(skr, frames.get(f.path));
+  if (path.length < 2) throw new Error('noPath');
+  const n = 64;
+  const ring0 = resampleClosed(prof.world, n);
+  // מסגרת התחלתית: T לאורך המסלול, N ו-B מהמישור של הפרופיל
+  let T = v3.norm(v3.sub(path[1], path[0]));
+  let N = v3.sub(fp.u, v3.mul(T, v3.dot(fp.u, T))); if (v3.len(N) < 1e-6) N = v3.sub(fp.v, v3.mul(T, v3.dot(fp.v, T)));
+  N = v3.norm(N); let B = v3.cross(T, N);
+  const P0 = path[0];
+  const local = ring0.map((p) => { const d = v3.sub(p, P0); return [v3.dot(d, N), v3.dot(d, B), v3.dot(d, T)]; });
+  const rings = [];
+  for (let i = 0; i < path.length; i++) {
+    if (i > 0) {
+      const Tn = v3.norm(i < path.length - 1 ? v3.sub(path[i + 1], path[i - 1]) : v3.sub(path[i], path[i - 1]));
+      // העברה מקבילה (Rotation Minimizing Frame)
+      const ax = v3.cross(T, Tn); const s = v3.len(ax);
+      if (s > 1e-9) { const ang = Math.atan2(s, v3.dot(T, Tn)); const R = rotAbout([0, 0, 0], v3.mul(ax, 1 / s), ang); const rot = (w) => [R[0] * w[0] + R[4] * w[1] + R[8] * w[2], R[1] * w[0] + R[5] * w[1] + R[9] * w[2], R[2] * w[0] + R[6] * w[1] + R[10] * w[2]]; N = v3.norm(rot(N)); B = v3.cross(Tn, N); }
+      T = Tn;
+    }
+    const P = path[i];
+    rings.push(local.map(([x, y, z]) => v3.add(P, v3.add(v3.mul(N, x), v3.add(v3.mul(B, y), v3.mul(T, z))))));
+  }
+  const cap2 = local.map(([x, y]) => [x, y]);
+  return meshFromRings(rings, cap2, cap2);
 }

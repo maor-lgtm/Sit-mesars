@@ -8,14 +8,16 @@ import { t, tt, getLang, setLang } from './i18n.js';
 import { icon, ICONS, installIconDefs } from './icons.js';
 import { toSWMacro, edgePoint } from './swmacro.js';
 import { parseSTL, readCAD, parseDXF } from './importers.js';
-import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE, holeCallout, table } from './export.js';
+import { installDirect } from './direct.js';
+import { sketchToDXF, drawSketch, canvasesToPDF, newPage, titleBlock, overallDim, PAGE, holeCallout, table, ordinateDims } from './export.js';
 import { dimText } from './dimgeom.js';
 
 import { $, h, evalNum } from './util.js';
 import { VERSION } from './version.js';
+const L2 = (a, b) => (getLang() === 'he' ? a : b);
 const fmt = (x, d = 2) => { const v = Math.abs(x) < 1e-9 ? 0 : x; return (+v.toFixed(d)).toString(); };
 
-const FEAT_ICON = { import: 'part', sketch: 'sketch', extrude: 'extrude', cut: 'cut', revolve: 'revolve', revcut: 'revcut', fillet: 'fillet', chamfer: 'chamfer', lpattern: 'lpattern', cpattern: 'cpattern', mirror: 'mirror', plane: 'plane' };
+const FEAT_ICON = { pushpull: 'extrude', move: 'move', combine: 'combine', shell: 'shell', loft: 'loft', sweep: 'sweep', import: 'part', sketch: 'sketch', extrude: 'extrude', cut: 'cut', revolve: 'revolve', revcut: 'revcut', fillet: 'fillet', chamfer: 'chamfer', lpattern: 'lpattern', cpattern: 'cpattern', mirror: 'mirror', plane: 'plane' };
 const featKey = (f) => (f.type === 'extrude' ? (f.op === 'cut' ? 'cut' : 'extrude') : f.type === 'revolve' ? (f.op === 'cut' ? 'revcut' : 'revolve') : f.type);
 
 class App {
@@ -36,6 +38,8 @@ class App {
     this.view.onRender = () => this.updateTriad();
     this.bindView();
     this.bindKeys();
+    let dm = false; try { dm = localStorage.getItem('padcad.direct') === '1'; } catch (e) { /* */ }
+    this.setDirect(dm);
     await initKernel();
     this.loadInitial();
     $('#splash').classList.add('gone');
@@ -76,6 +80,7 @@ class App {
         h('span', { cls: 'sep' }), qa('undo', t('undo') + ' (Ctrl+Z)', () => this.undo(), 'btnUndo'), qa('redo', t('redo'), () => this.redo(), 'btnRedo'),
         h('span', { cls: 'sep' }), qa('rebuild', t('rebuild') + ' (Ctrl+B)', () => { this.rebuildAll(); this.toast(t('rebuild')); }), qa('options', t('options'), (e) => this.optionsMenu(e.currentTarget))),
       this.titleEl,
+      h('button', { cls: 'modesw', id: 'modeSw', onclick: () => this.setDirect(!this.direct) }, h('span', { cls: 'ms-a' }, 'SW'), h('span', { cls: 'ms-b' }, L2('ישיר', 'Direct'))),
       h('div', { cls: 'right' }, qa('help', t('help'), () => this.helpDialog())),
     ));
     // מנהל הפקודות
@@ -142,6 +147,8 @@ class App {
         { sep: 1 }, { k: 'cut', fn: () => this.cmdExtrude('cut') }, { k: 'revcut', fn: () => this.cmdRevolve('cut') },
         { sep: 1 }, { k: 'fillet', fn: () => this.cmdEdgeFeat('fillet') }, { k: 'chamfer', fn: () => this.cmdEdgeFeat('chamfer') },
         { sep: 1 }, { k: 'lpattern', fn: () => this.cmdPattern('lpattern') }, { k: 'cpattern', fn: () => this.cmdPattern('cpattern') }, { k: 'mirror', fn: () => this.cmdMirror() },
+        { sep: 1 }, { k: 'pushpull', icon: 'extrude', fn: () => this.cmdPushPull() }, { k: 'shell', fn: () => this.cmdShell() }, { k: 'loft', fn: () => this.cmdLoft() }, { k: 'sweep', fn: () => this.cmdSweep() },
+        { sep: 1 }, { k: 'move', fn: () => this.cmdMove() }, { k: 'combine', fn: () => this.cmdCombine() },
         { sep: 1 }, { k: 'plane', fn: () => this.cmdPlane() },
       ],
       sketch: [
@@ -552,6 +559,12 @@ class App {
         case 'lpattern': type = t('lpattern'); det = `${(f.feats || []).map(skName).join(', ')} · ${t('dir1')}: ${f.count} × ${fmt(f.spacing)} mm${f.dir2on ? ` · ${t('dir2')}: ${f.count2} × ${fmt(f.spacing2)} mm` : ''}`; break;
         case 'cpattern': type = t('cpattern'); det = `${(f.feats || []).map(skName).join(', ')} · ${f.count} × ${fmt(f.angle)}°${f.equal !== false ? ' (' + t('equalSpacing') + ')' : ''}`; break;
         case 'mirror': type = t('mirror'); det = `${(f.feats || []).map(skName).join(', ')} · ${t('mirrorPlane')}: ${this.refName(f.plane)}`; break;
+        case 'pushpull': type = 'Push/Pull'; det = `${fmt(f.dist)} mm`; break;
+        case 'move': type = t('move'); det = `Δ ${f.t.map((x) => fmt(x)).join(', ')} mm${f.rot && f.rot.angle ? ` · ${fmt(f.rot.angle)}°` : ''}${f.copy ? ' · copy' : ''}`; break;
+        case 'combine': type = t('combine'); det = f.mode; break;
+        case 'shell': type = t('shell'); det = `${fmt(f.t)} mm`; break;
+        case 'loft': type = t('loft'); det = `${featureById(this.doc, f.a)?.name || '-'} → ${featureById(this.doc, f.b)?.name || '-'}`; break;
+        case 'sweep': type = t('sweep'); det = `${featureById(this.doc, f.profile)?.name || '-'} / ${featureById(this.doc, f.path)?.name || '-'}`; break;
         case 'import': type = he ? 'גוף מיובא' : 'Imported body'; det = `${(f.nTri || 0).toLocaleString()} ${he ? 'משולשים' : 'triangles'}`; break;
         case 'plane': type = t('plane'); det = `${t('refs')}: ${this.refName(f.ref)} · ${t('offset')}: ${fmt(f.offset)} mm`; break;
       }
@@ -645,12 +658,35 @@ class App {
         const vis = holes.filter((h0) => Math.abs(v3.dot(h0.n, vw.dir)) > 0.999).slice(0, 10);
         // נקודה על ההיקף לחישוב רדיוס במסך
         const radPts = vis.map((h0) => { const u = Math.abs(h0.n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]; const w = v3.norm(v3.cross(h0.n, u)); return v3.add(h0.c, v3.mul(w, h0.d / 2)); });
-        const cap = capView(vw, iw, ih, box, 1.45, [...vis.map((h0) => h0.c), ...radPts]);
+        // מפלסים של פאות מישוריות (מדרגות, כיסים) לאורך שני צירי המבט
+        const AX = { x: 0, y: 1, z: 2 }; const mn = box.min.toArray(), mx = box.max.toArray();
+        const levelPts = []; const levelInfo = [];
+        for (const [axn, dir] of vw.dims) {
+          const k = AX[axn]; const seen = [];
+          for (const fc of (this.view.faces ? this.view.faces.faces : [])) {
+            if (!fc.planar || Math.abs(fc.normal[k]) < 0.999) continue;
+            const L = fc.point[k];
+            if (Math.abs(L - mn[k]) < 0.05 || Math.abs(L - mx[k]) < 0.05 || seen.some((x) => Math.abs(x - L) < 0.05)) continue;
+            seen.push(L);
+          }
+          for (const L of seen.slice(0, 14)) { const q = [...mn]; q[k] = L; levelPts.push(q); levelInfo.push(dir); }
+        }
+        const cap = capView(vw, iw, ih, box, 1.45, [...vis.map((h0) => h0.c), ...radPts, ...levelPts]);
         const ox = PAGE.m + 60, oy = PAGE.m + 40;
         ctx.drawImage(cap.canvas, ox, oy, iw, ih);
         caption(ctx, t('view') + ' ' + t(vw.k), ox + iw / 2, PAGE.m + 34);
         const b = overall(ctx, vw, cap, ox, oy, size, 50);
         const hSize = size[vw.dims[0][0]], vSize = size[vw.dims[1][0]];
+        {
+          const base = 2 * vis.length; const hm = [{ p: b.x0, text: '0' }], vm = [{ p: b.y1, text: '0' }];
+          levelInfo.forEach((dir, j) => {
+            const q = cap.pts[base + j]; const px = q[0] + ox, py = q[1] + oy;
+            if (dir === 'h') hm.push({ p: px, text: fmt((px - b.x0) * hSize / Math.max(1e-6, b.x1 - b.x0), 2) });
+            else vm.push({ p: py, text: fmt((b.y1 - py) * vSize / Math.max(1e-6, b.y1 - b.y0), 2) });
+          });
+          if (hm.length > 1) { hm.push({ p: b.x1, text: fmt(hSize, 2) }); ordinateDims(ctx, b.y0, hm, 'h'); }
+          if (vm.length > 1) { vm.push({ p: b.y0, text: fmt(vSize, 2) }); ordinateDims(ctx, b.x1, vm, 'v', 130); }
+        }
         vis.forEach((h0, i) => {
           const p = [cap.pts[i][0] + ox, cap.pts[i][1] + oy];
           const pr = [cap.pts[vis.length + i][0] + ox, cap.pts[vis.length + i][1] + oy];
@@ -848,6 +884,7 @@ class App {
     this.updateUndoBtns();
     this.renderCorner();
     this.renderCmd();
+    if (this.renderDock) this.renderDock();
   }
   modelSize() {
     let s = 50;
@@ -1062,7 +1099,7 @@ class App {
     fl.append(head, body);
   }
   errText(code) {
-    const map = { noProfile: 'errNoProfile', openProfile: 'errOpenProfile', noAxis: 'errNoAxis', edgeMissing: 'errEdgeMissing', flatEdge: 'errFlatEdge', noSeed: 'errNoSeed', noDir: 'errNoDir', noPlane: 'errNoPlane', missingRef: 'errMissingRef', missingSketch: 'errMissingSketch', noBody: 'errNoBody', noEdges: 'errNoEdges', notSolid: 'errNotSolid' };
+    const map = { noProfile: 'errNoProfile', openProfile: 'errOpenProfile', noAxis: 'errNoAxis', edgeMissing: 'errEdgeMissing', flatEdge: 'errFlatEdge', noSeed: 'errNoSeed', noDir: 'errNoDir', noPlane: 'errNoPlane', missingRef: 'errMissingRef', missingSketch: 'errMissingSketch', noBody: 'errNoBody', noEdges: 'errNoEdges', notSolid: 'errNotSolid', shellShape: 'errShellShape', shellThin: 'errShellThin', loftFail: 'errLoftFail', noPath: 'errNoPath', zeroDist: 'errZeroDist' };
     return map[code] ? t(map[code]) : t('errGeneric') + ': ' + code;
   }
   materialMenu(row) {
@@ -1102,6 +1139,11 @@ class App {
     if (item.kind === 'edge') {
       items.push({ icon: 'fillet', label: t('fillet'), fn: () => this.cmdEdgeFeat('fillet') }, { icon: 'chamfer', label: t('chamfer'), fn: () => this.cmdEdgeFeat('chamfer') });
     }
+    if (item.kind === 'face' && !this.pm) {
+      if (item.frame) items.unshift({ icon: 'extrude', label: 'Push/Pull', fn: () => this.cmdPushPull() });
+      items.push({ icon: 'move', label: t('move'), fn: () => this.cmdMove() }, { icon: 'shell', label: t('shell'), fn: () => this.cmdShell() });
+    }
+    if (item.kind === 'feat' && featureById(this.doc, item.id)?.type === 'sketch' && !this.pm) items.unshift({ icon: 'extrude', label: 'Push/Pull', fn: () => this.cmdPushPull() });
     if (item.kind === 'face' && !this.pm) items.push({ icon: 'zoomFit', label: t('zoomFit'), fn: () => this.zoomFit() });
     if (!items.length) return;
     this.closePopups();
@@ -1164,11 +1206,11 @@ class App {
     v.handlers.tap = (ev) => { this.closePopups(); if (this.skm) return this.skm.onTap(ev); if (this.measure) return this.measureTap(ev); this.partTap(ev); };
     v.handlers.hover = (ev) => { if (this.skm) return this.skm.onHover(ev); this.partHover(ev); };
     v.handlers.leave = () => { if (this.skm) this.skm.onHover(null); else if (this.hover) { this.hover = null; this.refreshScene(); } };
-    v.handlers.grab = (ev) => this.sectionGrab(ev);
+    v.handlers.grab = (ev) => this.gizmoGrab(ev) || this.sectionGrab(ev);
     v.handlers.dragstart = (ev) => (this.skm ? this.skm.onDragStart(ev) : false);
-    v.handlers.drag = (ev) => { if (this.secDrag) return this.sectionDrag(ev); return this.skm && this.skm.onDrag(ev); };
-    v.handlers.dragend = (ev) => { if (this.secDrag) { this.secDrag = null; this.showBody(); return; } return this.skm && this.skm.onDragEnd(ev); };
-    v.handlers.dragcancel = (ev) => { if (this.secDrag) { this.secDrag = null; return; } return this.skm && this.skm.onDragEnd(ev, true); };
+    v.handlers.drag = (ev) => { if (this.gizDrag) return this.gizmoDrag(ev); if (this.secDrag) return this.sectionDrag(ev); return this.skm && this.skm.onDrag(ev); };
+    v.handlers.dragend = (ev) => { if (this.gizDrag) { this.gizDrag = null; this.schedulePreview(); return; } if (this.secDrag) { this.secDrag = null; this.showBody(); return; } return this.skm && this.skm.onDragEnd(ev); };
+    v.handlers.dragcancel = (ev) => { if (this.gizDrag) { this.gizDrag = null; return; } if (this.secDrag) { this.secDrag = null; return; } return this.skm && this.skm.onDragEnd(ev, true); };
     v.handlers.context = (ev) => { if (this.skm) return this.skm.onContext(ev); this.partContext(ev); };
   }
   pickAt(ev, accepts) {
@@ -1276,6 +1318,7 @@ class App {
       return;
     }
     const it = this.pickAt(ev, ['sketch', 'edge', 'face', 'plane']);
+    if (this.directPick === 'pushpull' && it && (it.kind === 'face' || it.kind === 'feat')) { this.directPick = null; this.sel = [it]; this.cmdPushPull(); return; }
     const multi = ev.ctrl || ev.shift;
     if (!it) { if (this.sel.length) { this.sel = []; this.refresh(); } return; }
     const same = (s) => s.kind === it.kind && s.id === it.id && s.which === it.which && s.face === it.face && s.seg === it.seg;
@@ -1401,6 +1444,7 @@ class App {
     this.view.normalToFit(frame, pts);
     setTimeout(() => { const bb = this.skm && this.skm.sk.bbox(); if (bb && this.skm) { /* שומרים את הזום הקיים */ } }, 0);
     this.skm.showProps();
+    if (this._pendingTool) { const tl = this._pendingTool; this._pendingTool = null; setTimeout(() => { if (this.skm) { this.skm.setTool(tl); this.renderCmd(); this.renderDock && this.renderDock(); } }, 0); }
   }
   exitSketch(save, silent) {
     const s = this.skm; if (!s) return;
@@ -1433,7 +1477,7 @@ class App {
     }
   }
   skTool(name) {
-    if (!this.skm) { this.cmdSketch(); return; }
+    if (!this.skm) { this._pendingTool = name; this.cmdSketch(); return; }
     this.skm.setTool(this.skm.tool === name ? null : name);
     this.renderCmd();
   }
@@ -1595,8 +1639,9 @@ class App {
     const errEl = $('#pm .pm-err'); if (errEl) errEl.remove();
     if (err) { $('#pm')?.insertBefore(h('div', { cls: 'pm-err', dir: 'auto' }, this.errText(err)), $('#pm .pm-msg')?.nextSibling || $('#pm .pm-btns').nextSibling); }
     const isCut = res.previewTools && res.previewTools.some((x) => x.op === 'cut');
-    this.showBody(isCut || feat.type === 'fillet' || feat.type === 'chamfer' ? res.body : pm.prefix.body);
-    this.view.setPreview(feat.type === 'fillet' || feat.type === 'chamfer' ? [] : res.previewTools);
+    const showRes = isCut || ['fillet', 'chamfer', 'move', 'combine', 'shell'].includes(feat.type);
+    this.showBody(showRes ? res.body : pm.prefix.body);
+    this.view.setPreview(['fillet', 'chamfer', 'move', 'combine', 'shell'].includes(feat.type) ? [] : res.previewTools);
     freeResult(res);
   }
   sketchItemOK(it) {
@@ -1653,6 +1698,7 @@ class App {
           f.dir2 ? this.sel_(null, ends.slice(0, 2), f.end2, (v) => { f.end2 = v; this.renderPM(); }) : null,
           f.dir2 && f.end2 !== 'through' ? this.num('D2', f.depth2, (v) => (f.depth2 = v), { min: 0.001, icon: 'smartDim' }) : null) : null,
         this.group(t('profile'), this.selBox(skBox)),
+        f.op !== 'cut' ? this.group(t('merge'), this.check(t('merge'), !f.newBody, (v) => (f.newBody = !v))) : null,
       ],
       preview: () => { if (f.sketch) this.previewFeature(f, insertIdx); else { this.view.clear('preview'); this.showBody(); } },
       onOk: () => {
@@ -1904,6 +1950,16 @@ class App {
     if (f.type === 'lpattern' || f.type === 'cpattern') return this.patternPM(f, false);
     if (f.type === 'mirror') return this.mirrorPM(f, false);
     if (f.type === 'plane') return this.planePM(f, false);
+    if (f.type === 'move') return this.movePM(f, false);
+    if (f.type === 'combine') return this.combinePM(f, false);
+    if (f.type === 'shell') return this.shellPM(f, false);
+    if (f.type === 'loft') return this.loftPM(f, false);
+    if (f.type === 'sweep') return this.sweepPM(f, false);
+    if (f.type === 'pushpull') {
+      const idx = this.doc.features.findIndex((x) => x.id === f.id); const fr = f.face;
+      let cx = 0, cy = 0; for (const l of fr.loops[0]) { cx += l[0]; cy += l[1]; } cx /= fr.loops[0].length; cy /= fr.loops[0].length;
+      return this.dragValuePM(f, { origin: toWorld(fr, cx, cy), dir: fr.n, title: 'Push/Pull', icon: 'extrude', init: f.dist, idx, apply: (v) => { f.dist = v; } });
+    }
   }
 
   // ================= הערכה =================
@@ -2062,6 +2118,7 @@ class App {
   }
 }
 
+installDirect(App.prototype);
 export const app = new App();
 window.__app = app;
 app.init().catch((e) => { console.error(e); const s = document.getElementById('splash'); if (s) s.innerHTML = '<p style="color:#b00">Error: ' + e.message + '</p>'; });

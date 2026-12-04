@@ -36,7 +36,7 @@ export class View {
     const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(-0.6, 0.9, 1.2); this.camera.add(key);
     const fill = new THREE.DirectionalLight(0xdbe7ff, 0.3); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
     this.groups = {};
-    for (const g of ['body', 'preview', 'planes', 'sketches', 'active', 'hl', 'origin']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
+    for (const g of ['body', 'preview', 'planes', 'sketches', 'active', 'hl', 'origin', 'gizmo']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
     this.lineMats = new Set();
     this.labels = new Map();
     this.display = 'shadedEdges';

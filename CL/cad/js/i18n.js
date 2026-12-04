@@ -82,6 +82,10 @@ const S = {
   swNote: ['מאקרו: ב-SolidWorks ← Tools ← Macro ← Run ← בוחרים את קובץ ה-swb. נוצר חלק חדש ונבנה אוטומטית.', 'Macro: in SolidWorks → Tools → Macro → Run… → pick the .swb file. A new part is created and rebuilt automatically.'],
   unitsLbl: ['יחידות', 'Units'], dateLbl: ['תאריך', 'Date'], view: ['מבט', 'View'], state: ['מצב', 'Status'],
   n_import: ['מיובא', 'Imported'], errNotSolid: ['הגוף המיובא לא סגור (לא אטום)', 'Imported body is not watertight'],
+  pushpull: ['דחיפה/משיכה', 'Push/Pull'], shell: ['קליפה', 'Shell'], loft: ['מעבר בין צורות', 'Loft'], sweep: ['משיכה לאורך מסלול', 'Sweep'], move: ['הזזה/העתקת גוף', 'Move/Copy Body'], combine: ['שילוב גופים', 'Combine'],
+  n_pushpull: ['דחיפה-משיכה', 'PushPull'], n_shell: ['קליפה', 'Shell'], n_loft: ['לופט', 'Loft'], n_sweep: ['סוויפ', 'Sweep'], n_move: ['הזזה', 'Move'], n_combine: ['שילוב', 'Combine'],
+  errShellShape: ['Shell עובד רק על חלק עם חתך קבוע לאורך ציר', 'Shell needs a part with a constant cross-section'], errShellThin: ['העובי גדול מדי לחלק', 'Thickness too large'],
+  errLoftFail: ['לא ניתן לבנות את הלופט', 'Loft could not be built'], errNoPath: ['לא נמצא מסלול בסקיצה', 'No path in the sketch'], errZeroDist: ['המרחק אפס', 'Distance is zero'],
 };
 
 let lang = 'en';

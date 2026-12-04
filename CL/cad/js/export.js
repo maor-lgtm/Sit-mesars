@@ -215,6 +215,20 @@ export function overallDim(ctx, a, b, off, text, k = 1) {
   ctx.fillStyle = '#0b3d91'; ctx.fillText(text, 0, -4);
   ctx.restore();
 }
+// מידות אורדינטה: base = קו הייחוס, marks = [{p: מיקום במסך, text}], dir 'h' (מעל) או 'v' (מימין)
+export function ordinateDims(ctx, edge, marks, dir, gap = 46) {
+  ctx.save(); ctx.strokeStyle = '#0b3d91'; ctx.fillStyle = '#0b3d91'; ctx.lineWidth = 1.2;
+  ctx.font = '600 19px Arial, sans-serif'; ctx.textBaseline = 'middle';
+  let last = -1e9;
+  const sorted = [...marks].sort((a, b) => a.p - b.p);
+  for (const m of sorted) {
+    if (Math.abs(m.p - last) < 24) continue; last = m.p;
+    ctx.beginPath();
+    if (dir === 'h') { ctx.moveTo(m.p, edge - 6); ctx.lineTo(m.p, edge - gap); ctx.stroke(); ctx.save(); ctx.translate(m.p, edge - gap - 4); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'left'; ctx.fillText(m.text, 0, 0); ctx.restore(); }
+    else { ctx.moveTo(edge + 6, m.p); ctx.lineTo(edge + gap, m.p); ctx.stroke(); ctx.textAlign = 'left'; ctx.fillText(m.text, edge + gap + 4, m.p); }
+  }
+  ctx.restore();
+}
 // הערת קוטר עם קו מוביל
 export function holeCallout(ctx, p, rPx, text) {
   const a = -Math.PI / 4; const sx = p[0] + Math.cos(a) * rPx, sy = p[1] + Math.sin(a) * rPx;
