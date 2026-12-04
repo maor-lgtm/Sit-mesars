@@ -87,7 +87,7 @@ export function installOps(P) {
     if (!op.pickKinds || !op.pickKinds.length) return;
     let it = this.pickAt(ev.sx, ev.sy, op.pickKinds.map((k) => (k === 'body' ? 'face' : k)));
     if (it && op.pickKinds.includes('body') && it.kind === 'face' && !op.pickKinds.includes('face')) it = { kind: 'body', bodyId: it.bodyId };
-    if (!it) { if (!this.pickAt(ev.sx, ev.sy)) this.cancelAll(); return; }
+    if (!it) { if (!this.pickAt(ev.sx, ev.sy)) { if (op.isZero && !op.isZero()) this.commitOp(); else this.cancelAll(); } return; }
     if (op.onPick) op.onPick(it); else {
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) this.sel.splice(i, 1); else this.sel.push(it);
@@ -126,7 +126,8 @@ export function installOps(P) {
     const L = S.wpp * 95; g.handles = [];
     const arrow = (o, d, col, key, len = L) => {
       const tip = v3.add(o, v3.mul(d, len));
-      S.groups.gizmo.add(S.segs([...o, ...tip], col, 3.5, { depthTest: false, order: 30 }));
+      S.groups.gizmo.add(S.segs([...o, ...tip], col, 11, { depthTest: false, order: 29, opacity: 0.16 }));
+      S.groups.gizmo.add(S.segs([...o, ...tip], col, 3, { depthTest: false, order: 30 }));
       const hl = S.wpp * 18;
       const cone = new THREE.Mesh(new THREE.ConeGeometry(hl * 0.42, hl, 24), new THREE.MeshBasicMaterial({ color: col, depthTest: false }));
       cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...d)); cone.position.set(...v3.add(tip, v3.mul(d, hl / 2))); cone.renderOrder = 31; S.groups.gizmo.add(cone);
@@ -150,16 +151,18 @@ export function installOps(P) {
       this.placeGizmoLabels();
     } else if (g.kind === 'move') {
       const c = g.center; const cols = [0xe5484d, 0x30a46c, 0x3d6bff]; const ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-      ax.forEach((a, i) => arrow(c, a, cols[i], 'ax' + i, L * 0.9));
+      const LM = L * 1.25;
+      ax.forEach((a, i) => arrow(c, a, cols[i], 'ax' + i, LM));
       ax.forEach((a, i) => {
-        const u = Math.abs(a[0]) < 0.9 ? v3.norm(v3.cross(a, [1, 0, 0])) : v3.norm(v3.cross(a, [0, 1, 0])); const w = v3.cross(a, u); const r = L * 0.62;
+        const u = Math.abs(a[0]) < 0.9 ? v3.norm(v3.cross(a, [1, 0, 0])) : v3.norm(v3.cross(a, [0, 1, 0])); const w = v3.cross(a, u); const r = LM * 0.62;
         const ring = []; const pts = [];
         for (let k = 0; k <= 64; k++) { const an = (k / 64) * Math.PI * 2; const p = v3.add(c, v3.add(v3.mul(u, r * Math.cos(an)), v3.mul(w, r * Math.sin(an)))); ring.push(p); if (k) pts.push(...ring[k - 1], ...p); }
-        S.groups.gizmo.add(S.segs(pts, cols[i], 2.6, { depthTest: false, order: 30, opacity: 0.8 }));
+        S.groups.gizmo.add(S.segs(pts, cols[i], 10, { depthTest: false, order: 29, opacity: 0.12 }));
+        S.groups.gizmo.add(S.segs(pts, cols[i], 2.6, { depthTest: false, order: 30, opacity: 0.9 }));
         g.handles.push({ key: 'rot' + i, ring, axis: a, center: c });
       });
-      ball(c);
-      S.label('gz:val', g.label(), c, 'dimpill info');
+      S.label('gz:base', '<i></i>', c, 'gzbase');
+      S.label('gz:val', g.label(), c, 'gzval info');
     }
     S.endLabels('gz:'); S.render();
   };
@@ -382,6 +385,7 @@ export function installOps(P) {
       ],
       chips: [{ label: 'Axis', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], get: () => ['x', 'y', 'z'][rot.axis.indexOf(1)], set: (v) => { rot.axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[v]; } }, { options: [['move', 'Move'], ['copy', 'Copy']], get: () => copy, set: (v) => { copy = v; } }],
       resync: () => { C0 = null; },
+      isZero: () => !T.some((x) => Math.abs(x) > 1e-9) && !rot.angle,
       gizmo: () => { if (!ids().length) return null; if (!C0) C0 = ctr(); return { kind: 'move', center: v3.add(C0, T), t: () => T, setT: (nt) => { T = nt; }, getRot: () => rot.angle, setRot: (axis, deg) => { rot = { axis, angle: deg }; }, label: () => `Δ ${T.map((x) => fmt(x, 1)).join(', ')}${rot.angle ? ` · ${fmt(rot.angle)}°` : ''}` }; },
       compute: () => {
         const I2 = ids(); if (!I2.length) return null; if (!C0) C0 = ctr();

@@ -485,6 +485,18 @@ class App {
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
     const idleOp = this.op && this.op.auto && this.op.isZero();
+    // הקשה כפולה על גוף = בחירת כל הגוף ופתיחת הזזה/סיבוב
+    const moveIdle = this.op && this.op.name === 'move' && this.op.isZero();
+    if (dbl && (!this.op || idleOp || moveIdle) && (!this.draw || freshDraw)) {
+      const hit = this.pickAt(ev.sx, ev.sy, ['face']);
+      if (hit && hit.bodyId) {
+        if (this.draw) this.endDraw();
+        if (this.op) this.cancelOp(true);
+        this.tool = null; this.softSel = false; this.sel = [{ kind: 'body', bodyId: hit.bodyId }];
+        this.startOp('move'); this.refreshAll();
+        return;
+      }
+    }
     if (dbl && (!this.op || idleOp) && (!this.draw || freshDraw)) {
       if (this.draw) this.endDraw();
       if (idleOp) this.cancelOp(true);
