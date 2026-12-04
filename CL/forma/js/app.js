@@ -68,7 +68,8 @@ class App {
       h('div', { id: 'topbar' },
         h('div', { cls: 'pill' }, h('button', { cls: 'ib', title: 'Projects', html: I.home, onclick: () => this.showHome() }), h('div', { id: 'docname', onclick: () => this.renameDoc() })),
         h('div', { cls: 'pill' }, h('button', { cls: 'ib', title: 'Views', html: I.views, onclick: (e) => this.viewsMenu(e.currentTarget) }), h('button', { cls: 'ib', id: 'bItems', title: 'Items', html: I.items, onclick: () => this.toggleItems() }), h('button', { cls: 'ib', title: 'Export', html: I.export, onclick: (e) => this.exportMenu(e.currentTarget) }))),
-      h('div', { id: 'toolbar' }), h('div', { id: 'rcol' }, h('div', { id: 'side' }), h('div', { id: 'cons' })),
+      h('div', { id: 'toolbar' }), this.buildViewCube(), h('div', { id: 'rcol' }, h('div', { id: 'side' }), h('div', { id: 'cons' })),
+      h('button', { id: 'normsk', onclick: () => this.normalToSketch() }, h('span', { html: I.normal }), 'Normal to Sketch'),
       h('div', { cls: 'pill', id: 'undo' }, h('button', { cls: 'ib', id: 'bUndo', title: 'Undo', html: I.undo, onclick: () => this.undo() }), h('button', { cls: 'ib', id: 'bRedo', title: 'Redo', html: I.redo, onclick: () => this.redo() })),
       h('div', { id: 'ctx' }), h('div', { id: 'oppanel' }), h('div', { id: 'hint' }), h('div', { id: 'info' }), h('div', { id: 'items' }), h('div', { id: 'toast' }));
     app.append(this.homeEl, this.ws);
@@ -100,6 +101,59 @@ class App {
     const B = (icon, label, sub, fn) => el.append(h('button', { cls: 'cons', title: label, onclick: fn }, h('span', { cls: 'cl' }, label, sub ? h('small', {}, sub) : null), h('span', { cls: 'cic', html: I[icon] })));
     B('display', 'Display Modes', MODES[mode], (e) => this.menu(e.currentTarget, Object.entries(MODES).map(([k, l]) => ({ label: (k === mode ? '✓ ' : '') + l, fn: () => { this.scene.setDisplayMode(k); this.renderSide(); } }))));
     B('camera', 'Screenshot', '', () => this.takeScreenshot());
+  }
+  // ======================= קוביית מבטים =======================
+  buildViewCube() {
+    const SZ = 54, hs = SZ / 2;
+    const F = [['top', 'Top', [0, 0, 1], [1, 0, 0], [0, -1, 0]], ['bottom', 'Bottom', [0, 0, -1], [1, 0, 0], [0, 1, 0]], ['front', 'Front', [0, -1, 0], [1, 0, 0], [0, 0, -1]],
+      ['back', 'Back', [0, 1, 0], [-1, 0, 0], [0, 0, -1]], ['right', 'Right', [1, 0, 0], [0, 1, 0], [0, 0, -1]], ['left', 'Left', [-1, 0, 0], [0, -1, 0], [0, 0, -1]]];
+    const cube = h('div', { cls: 'vc-cube' });
+    for (const [k, label, n, a, b] of F) {
+      const f = h('div', { cls: 'vc-face', 'data-v': k, onclick: (e) => { e.stopPropagation(); this.scene.setView(k); } }, label);
+      f.style.transform = `matrix3d(${[...a, 0, ...b, 0, ...n, 0, ...n.map((x) => x * hs), 1].join(',')})`;
+      cube.append(f);
+    }
+    const axes = ['x', 'y', 'z'].map((k) => { const el = h('div', { cls: 'vc-ax vc-' + k }); const lb = h('span', { cls: 'vc-lb vc-' + k }, k.toUpperCase()); return { el, lb }; });
+    for (const a of axes) cube.append(a.el);
+    this.vc = { cube, axes, hs };
+    return h('div', { id: 'viewcube', title: 'Tap a face to look from that side' }, h('div', { cls: 'vc-stage' }, cube), ...axes.map((a) => a.lb));
+  }
+  updateViewCube() {
+    if (!this.vc) return; const m = this.scene.camera.matrixWorld.elements;
+    const r = [m[0], m[1], m[2]], u = [m[4], m[5], m[6]], d = [m[8], m[9], m[10]];
+    const key = [...r, ...u].map((v) => v.toFixed(3)).join(','); if (key === this._vcKey) return; this._vcKey = key;
+    this.vc.cube.style.transform = `matrix3d(${[r[0], -u[0], d[0], 0, r[1], -u[1], d[1], 0, r[2], -u[2], d[2], 0, 0, 0, 0, 1].join(',')})`;
+    // צירים מהפינה האחורית-שמאלית-תחתונה
+    const hs = this.vc.hs, c0 = [-hs - 6, -hs - 6, -hs - 6], L = hs * 2 + 26; const E = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    this.vc.axes.forEach((a, i) => {
+      const e = E[i], p = E[(i + 1) % 3], q = E[(i + 2) % 3];
+      a.el.style.transform = `matrix3d(${[...e, 0, ...p, 0, ...q, 0, ...c0, 1].join(',')})`; a.el.style.width = L + 'px';
+      const tip = c0.map((x, k) => x + e[k] * (L + 9)); const sx = tip[0] * r[0] + tip[1] * r[1] + tip[2] * r[2], sy = -(tip[0] * u[0] + tip[1] * u[1] + tip[2] * u[2]);
+      const dz = tip[0] * d[0] + tip[1] * d[1] + tip[2] * d[2];
+      const vis = Math.abs(e[0] * d[0] + e[1] * d[1] + e[2] * d[2]) < 0.97 && !(dz < 0 && Math.abs(sx) < hs * 1.75 && Math.abs(sy) < hs * 1.75);
+      a.lb.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`; a.lb.style.opacity = vis ? 1 : 0;
+    });
+  }
+  // ======================= Normal to Sketch =======================
+  sketchFrameNow() {
+    if (this.draw) return { frame: this.draw.frame, sk: this.draw.sk };
+    const it = this.sel.find((x) => x.skId); if (it) { const sk = this.sk(it.skId); if (sk) return { frame: sk.frame, sk }; }
+    const last = this.lastSk && this.sk(this.lastSk.id); if (last) return { frame: last.frame, sk: last };
+    if (this.lastSk) return { frame: this.lastSk.frame, sk: null };
+    return { frame: GROUND, sk: null };
+  }
+  inSketchMode() { return !!((this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (!this.op && this.softSel && this.sel.some((x) => x.kind === 'curve'))); }
+  updateNormBtn() {
+    const el = $('#normsk'); if (!el) return;
+    let on = false;
+    if (this.inSketchMode() && !this.op) { const f = this.sketchFrameNow().frame; const d = this.scene.viewDir(); on = d.x * f.n[0] + d.y * f.n[1] + d.z * f.n[2] < 0.999; }
+    el.classList.toggle('on', on);
+  }
+  normalToSketch() {
+    const { frame, sk } = this.sketchFrameNow(); const pts = [];
+    if (sk) for (const c of sk.curves) for (const p of curvePts(c)) pts.push(toWorld(sk.frame, p[0], p[1]));
+    if (this.draw) for (const p of this.draw.pts) pts.push(toWorld(frame, p[0], p[1]));
+    this.scene.lookAtFrame(frame, pts.length ? pts : null, this.scene.viewH * 0.7); // בלי קפיצת זום קיצונית על סקיצה קטנה
   }
   async takeScreenshot() {
     const c = this.scene.screenshot();
@@ -251,7 +305,7 @@ class App {
     if (!this.doc) return;
     $('#docname').textContent = this.doc.name;
     $('#bUndo').disabled = !this.undoStack.length && !this.op && !this.draw; $('#bRedo').disabled = !this.redoStack.length;
-    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims(); this.renderCons(); this.renderSide();
+    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims(); this.renderCons(); this.renderSide(); this.updateNormBtn();
     if (this.itemsOpen) this.renderItems();
     if (this.op) this.renderOp();
   }
@@ -511,6 +565,7 @@ class App {
       // מידות נבחרות נבנות לפי זווית/זום המצלמה — לבנות מחדש כשהמבט משתנה
       const k = [S.yaw, S.pitch, S.viewH].map((v) => v.toFixed(4)).join('|');
       if (k !== this._camKey) { this._camKey = k; if (!this.draw && !this.op && this.sel.some((x) => x.kind === 'curve')) this.renderDims(); }
+      this.updateViewCube(); this.updateNormBtn();
     };
   }
   onTap(ev) {

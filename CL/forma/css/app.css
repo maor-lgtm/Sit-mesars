@@ -179,7 +179,7 @@ svg { display: block; }
 #cons .csep { width: 30px; height: 2px; border-radius: 2px; background: rgba(0,0,0,.12); margin: 6px 7px; }
 
 /* ---------- עמודה ימנית: מצבי תצוגה, צילום מסך, אילוצים ---------- */
-#rcol { position: absolute; right: 14px; top: calc(var(--safe-t) + 70px); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; z-index: 8; max-height: calc(100% - var(--safe-t) - 170px); overflow-y: auto; scrollbar-width: none; pointer-events: none; }
+#rcol { position: absolute; right: 14px; top: calc(var(--safe-t) + 186px); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; z-index: 8; max-height: calc(100% - var(--safe-t) - 286px); overflow-y: auto; scrollbar-width: none; pointer-events: none; }
 #rcol > * { pointer-events: auto; }
 #side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-bottom: 8px; }
 #cons .cons, #side .cons { display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 2px 0; cursor: pointer; color: #1b1c20; font: inherit; text-align: right; }
@@ -192,3 +192,19 @@ svg { display: block; }
 .rbadge { translate: -50% -50%; pointer-events: auto; cursor: pointer; min-width: 20px; height: 20px; padding: 0 5px; display: grid; place-items: center; background: #fff; color: #2a2c31; border: 1px solid rgba(0,0,0,.14); border-radius: 6px; font: 700 12px/1 ui-monospace, "SF Mono", Menlo, monospace; box-shadow: 0 1px 3px rgba(0,0,0,.15); white-space: nowrap; }
 .rbadge.dim { background: rgba(255,255,255,.92); color: #3a3c42; font-weight: 600; border-radius: 999px; padding: 0 8px; }
 .rbadge.lock { font-size: 11px; }
+/* View cube */
+#viewcube { position: absolute; right: 8px; top: calc(var(--safe-t) + 66px); width: 120px; height: 112px; z-index: 8; }
+#viewcube .vc-stage { position: absolute; left: 60px; top: 58px; width: 0; height: 0; perspective: none; }
+#viewcube .vc-cube { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
+#viewcube .vc-face { position: absolute; left: -27px; top: -27px; width: 54px; height: 54px; box-sizing: border-box; display: grid; place-items: center;
+  background: rgba(252,252,253,.96); border: 1px solid #b9bbc2; color: #4a4d55; font: 600 10px/1 ui-monospace, Menlo, monospace; letter-spacing: .02em; cursor: pointer; user-select: none; -webkit-user-select: none; transition: background .15s; }
+#viewcube .vc-face:hover, #viewcube .vc-face:active { background: #dfe8ff; color: #2f5bff; }
+#viewcube .vc-ax { position: absolute; left: 0; top: 0; height: 1.5px; transform-origin: 0 0; pointer-events: none; }
+#viewcube .vc-ax.vc-x { background: #e5484d; } #viewcube .vc-ax.vc-y { background: #30a46c; } #viewcube .vc-ax.vc-z { background: #3d6bff; }
+#viewcube .vc-lb { position: absolute; left: 54px; top: 51px; width: 12px; text-align: center; font: 600 11px/14px ui-monospace, Menlo, monospace; pointer-events: none; }
+#viewcube .vc-lb.vc-x { color: #e5484d; } #viewcube .vc-lb.vc-y { color: #30a46c; } #viewcube .vc-lb.vc-z { color: #3d6bff; }
+/* Normal to Sketch */
+#normsk { position: absolute; top: calc(var(--safe-t) + 108px); left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 10px; background: #111216; color: #fff; border: 0; border-radius: 12px; padding: 10px 18px 10px 14px; font: 600 15px/1 inherit; font-family: inherit; z-index: 12; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.22); }
+#normsk.on { display: flex; }
+#normsk span { width: 22px; height: 22px; display: grid; place-items: center; }
+#normsk svg { width: 22px; height: 22px; }

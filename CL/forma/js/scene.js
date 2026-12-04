@@ -106,10 +106,11 @@ export class Scene3D {
     else if (ax >= ay) this.animateTo(d.x > 0 ? 0 : Math.PI, 0, null, null, 360);
     else this.animateTo(d.y > 0 ? Q : -Q, 0, null, null, 360);
   }
-  lookAtFrame(frame, pts) {
+  lookAtFrame(frame, pts, minH) {
     const n = frame.n; const pitch = Math.asin(Math.max(-1, Math.min(1, n[2]))) * 0.9999; const yaw = Math.abs(Math.cos(pitch)) > 1e-3 ? Math.atan2(n[1], n[0]) : this.yaw;
     let c = null, h = null;
     if (pts && pts.length) { const f = this.fitParams(boxOf(pts), yaw, pitch); c = f.c; h = f.h; }
+    if (minH && h) h = Math.max(h, minH);
     this.animateTo(yaw, pitch, c, h);
   }
   fitParams(box, yaw, pitch) {
