@@ -1,0 +1,326 @@
+// Forma — ציור סקיצות ישיר על כל מישור/פאה, הצמדות, ומידות שאפשר להקליד
+import { v3 } from './geo.js';
+import { GROUND, toWorld, toLocal, frameFor, sameFrame, curvePts, arc3, arcEnds } from './kernel.js';
+import { THREE } from './scene.js';
+import { fmt } from './app.js';
+
+const SK_NAMES = (doc) => { let n = 1; while (doc.sketches.some((s) => s.name === 'Sketch ' + n)) n++; return 'Sketch ' + n; };
+const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const niceInc = (x) => { const p = Math.pow(10, Math.floor(Math.log10(x))); const m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
+
+export function installDraw(P) {
+  // ---------- מישור הציור לפי המקום שבו התחלת ----------
+  P.planeAt = function (ev) {
+    const S = this.scene;
+    const hit = S.pickBody(ev.sx, ev.sy);
+    const reg = S.pickRegion(ev.sx, ev.sy);
+    if (reg && (!hit || reg.depth <= hit.depth + S.wpp * 3)) return { frame: reg.sk.frame, bodyId: reg.sk.bodyId || null };
+    if (hit && hit.info.planar) return { frame: frameFor(hit.info.normal, hit.point), bodyId: hit.bodyId };
+    const g = S.toPlane(GROUND, ev.sx, ev.sy);
+    if (g && !g.grazing && !hit) return { frame: GROUND, bodyId: null };
+    if (hit) return null;
+    const vd = S.viewDir(); return { frame: frameFor([vd.x, vd.y, vd.z], S.target.toArray()), bodyId: null };
+  };
+  P.beginDraw = function (ev, tool, dragMode) {
+    const pl = this.planeAt(ev);
+    if (!pl) { this.toast('Draw on a flat face or on the grid'); return false; }
+    let sk = this.doc.sketches.find((s) => sameFrame(s.frame, pl.frame));
+    let skNew = false;
+    if (!sk) { sk = { id: this.newId('s'), name: SK_NAMES(this.doc), frame: { ...pl.frame }, curves: [], bodyId: pl.bodyId, groups: {} }; skNew = true; }
+    this.draw = { tool, sk, skNew, frame: sk.frame, pts: [], cur: null, dragMode, sides: this.lastSides || 6 };
+    const s = this.snap(ev, null); if (!s) { this.draw = null; return false; }
+    this.draw.pts = [s.p]; this.draw.cur = s.p; this.draw.chain0 = s.p; this.draw.snapInfo = s;
+    this.hov = null; this.refreshHL();
+    this.renderDraft(); this.refreshUI();
+    return true;
+  };
+  P.endDraw = function () {
+    if (!this.draw) return;
+    this.draw = null; this.scene.clear('draft'); this.scene.beginLabels('dr:'); this.scene.endLabels('dr:');
+    this.setHint(this.toolHint()); this.refreshUI();
+  };
+
+  // ---------- הצמדה ----------
+  P.snapCands = function (frame, sk) {
+    const pts = []; const lines = [];
+    const eps = 1e-3 * Math.max(1, this.modelSize());
+    const add = (p, kind) => pts.push({ p, kind });
+    // ראשית
+    const o = toLocal(frame, [0, 0, 0]); if (Math.abs(o[2]) < eps) add([o[0], o[1]], 'origin');
+    if (sk) for (const c of sk.curves) {
+      if (c.t === 'line') { add(c.a, 'end'); add(c.b, 'end'); add([(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2], 'mid'); lines.push([c.a, c.b]); }
+      else if (c.t === 'circle') { add(c.c, 'center'); for (let k = 0; k < 4; k++) add([c.c[0] + c.r * Math.cos(k * Math.PI / 2), c.c[1] + c.r * Math.sin(k * Math.PI / 2)], 'quad'); const P2 = curvePts(c); for (let i = 0; i + 1 < P2.length; i++) lines.push([P2[i], P2[i + 1]]); }
+      else if (c.t === 'arc') { add(c.c, 'center'); const [a, b] = arcEnds(c); add(a, 'end'); add(b, 'end'); const P2 = curvePts(c); for (let i = 0; i + 1 < P2.length; i++) lines.push([P2[i], P2[i + 1]]); }
+      else if (c.t === 'spline') { add(c.pts[0], 'end'); add(c.pts[c.pts.length - 1], 'end'); for (let i = 0; i + 1 < c.pts.length; i++) lines.push([c.pts[i], c.pts[i + 1]]); }
+    }
+    // קודקודים וצלעות של גופים שנמצאים על המישור
+    for (const bv of this.scene.bodyViews.values()) {
+      const s = bv.edges; const seen = new Set();
+      for (let i = 0; i < s.length / 6; i++) {
+        const A = toLocal(frame, [s[i * 6], s[i * 6 + 1], s[i * 6 + 2]]), B = toLocal(frame, [s[i * 6 + 3], s[i * 6 + 4], s[i * 6 + 5]]);
+        if (Math.abs(A[2]) < eps && Math.abs(B[2]) < eps) lines.push([[A[0], A[1]], [B[0], B[1]]]);
+        for (const Q of [A, B]) { if (Math.abs(Q[2]) > eps) continue; const k = Math.round(Q[0] * 1000) + ',' + Math.round(Q[1] * 1000); if (seen.has(k)) continue; seen.add(k); add([Q[0], Q[1]], 'vertex'); }
+      }
+    }
+    return { pts, lines };
+  };
+  P.snap = function (ev, anchor) {
+    const D = this.draw; const S = this.scene; const f = D.frame;
+    const q = S.toPlane(f, ev.sx, ev.sy); if (!q) return null;
+    if (!D.cands) D.cands = this.snapCands(f, D.sk);
+    const cands = [...D.cands.pts, ...D.pts.slice(0, -1).map((p) => ({ p, kind: 'end' })), ...(D.chain0 ? [{ p: D.chain0, kind: 'end' }] : [])];
+    const tolPx = ev.type === 'touch' ? 22 : 14; const wpp = S.wpp;
+    const scr = (p) => S.project(toWorld(f, p[0], p[1]));
+    let best = null, bd = tolPx;
+    for (const c of cands) { const s = scr(c.p); const d = Math.hypot(s[0] - ev.sx, s[1] - ev.sy); if (d < bd - (c.kind === 'mid' ? 3 : 0)) { bd = d; best = c; } }
+    const guides = [];
+    if (best) return { p: [...best.p], kind: best.kind, guides };
+    let p = [q.x, q.y];
+    const inc = niceInc(wpp * 7);
+    // הצמדה לעקומה
+    let onLine = null, ld = tolPx * wpp * 0.8;
+    for (const [a, b] of D.cands.lines) { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy; if (!L2) continue; let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2; t = Math.max(0, Math.min(1, t)); const x = a[0] + t * dx, y = a[1] + t * dy; const d = Math.hypot(p[0] - x, p[1] - y); if (d < ld) { ld = d; onLine = [x, y]; } }
+    if (anchor) {
+      const dx = p[0] - anchor[0], dy = p[1] - anchor[1]; const L = Math.hypot(dx, dy);
+      const ang = Math.atan2(dy, dx); const deg = ((ang * 180) / Math.PI + 360) % 90;
+      if (L > wpp * 10 && (deg < 3.5 || deg > 86.5)) {
+        const horiz = Math.abs(dx) > Math.abs(dy);
+        if (onLine && (horiz ? Math.abs(onLine[1] - anchor[1]) < wpp * 2 : Math.abs(onLine[0] - anchor[0]) < wpp * 2)) return { p: onLine, kind: 'on', guides };
+        if (horiz) p = [anchor[0] + Math.round(dx / inc) * inc, anchor[1]]; else p = [anchor[0], anchor[1] + Math.round(dy / inc) * inc];
+        if (onLine) { /* חיתוך עם קו קיים בכיוון הזה */ const hitp = this.rayHitLines(anchor, horiz ? [Math.sign(dx), 0] : [0, Math.sign(dy)], D.cands.lines, p, wpp * tolPx); if (hitp) p = hitp; }
+        guides.push([anchor, p]);
+        return { p, kind: horiz ? 'h' : 'v', guides };
+      }
+    }
+    if (onLine) return { p: onLine, kind: 'on', guides };
+    // יישור לנקודות קיימות
+    let ax = null, ay = null;
+    for (const c of cands) { if (Math.abs(c.p[0] - p[0]) < wpp * 6 && (!ax || Math.abs(c.p[1] - p[1]) < Math.abs(ax[1] - p[1]))) ax = c.p; if (Math.abs(c.p[1] - p[1]) < wpp * 6 && (!ay || Math.abs(c.p[0] - p[0]) < Math.abs(ay[0] - p[0]))) ay = c.p; }
+    p = [Math.round(p[0] / inc) * inc, Math.round(p[1] / inc) * inc];
+    if (ax) { p[0] = ax[0]; guides.push([ax, [...p]]); }
+    if (ay) { p[1] = ay[1]; guides.push([ay, [...p]]); }
+    if (ax) guides[0][1] = [...p]; if (ay) guides[guides.length - 1][1] = [...p];
+    return { p, kind: 'free', guides };
+  };
+  P.rayHitLines = function (o, d, lines, near, tol) {
+    let best = null, bd = tol;
+    for (const [a, b] of lines) {
+      const ex = b[0] - a[0], ey = b[1] - a[1]; const den = d[0] * ey - d[1] * ex; if (Math.abs(den) < 1e-12) continue;
+      const t = ((a[0] - o[0]) * ey - (a[1] - o[1]) * ex) / den; const u = ((a[0] - o[0]) * d[1] - (a[1] - o[1]) * d[0]) / den;
+      if (t <= 0 || u < 0 || u > 1) continue; const p = [o[0] + d[0] * t, o[1] + d[1] * t]; const dd = d2(p, near); if (dd < bd) { bd = dd; best = p; }
+    }
+    return best;
+  };
+
+  // ---------- אירועים ----------
+  P.drawTap = function (ev) {
+    if (!this.draw) { this.beginDraw(ev, this.tool, false); return; }
+    const D = this.draw; const s = this.snap(ev, D.pts[D.pts.length - 1]); if (!s) return;
+    this.addPoint(s.p);
+  };
+  P.drawMove = function (ev) {
+    const D = this.draw; const s = this.snap(ev, D.pts[D.pts.length - 1]); if (!s) return;
+    D.cur = s.p; D.snapInfo = s; this.renderDraft();
+  };
+  P.drawHover = function (ev) { if (this.draw && !this.draw.dragMode) this.drawMove(ev); };
+  P.drawUp = function (ev) {
+    const D = this.draw; if (!D) return;
+    D.dragMode = false;
+    const p = D.cur; const last = D.pts[D.pts.length - 1];
+    if (d2(p, last) < this.scene.wpp * 3) { if (D.pts.length === 1 && (this.tool ? false : true)) this.endDraw(); return; }
+    if (D.tool === 'line' && !this.tool) { this.commitCurves([{ t: 'line', a: last, b: p }]); this.endDraw(); return; }
+    this.addPoint(p);
+  };
+  P.addPoint = function (p) {
+    const D = this.draw; const last = D.pts[D.pts.length - 1]; const tiny = this.scene.wpp * 2;
+    switch (D.tool) {
+      case 'line':
+        if (d2(p, last) < tiny) { this.endDraw(); return; }
+        this.commitCurves([{ t: 'line', a: last, b: p }]);
+        if (D.chain0 && d2(p, D.chain0) < tiny && D.pts.length) { this.endDraw(); return; }
+        D.pts = [p]; D.cands = null; break;
+      case 'rect': case 'crect': {
+        if (d2(p, last) < tiny) return;
+        const [a, b] = D.tool === 'rect' ? [last, p] : [[2 * last[0] - p[0], 2 * last[1] - p[1]], p];
+        if (Math.abs(a[0] - b[0]) < tiny || Math.abs(a[1] - b[1]) < tiny) return;
+        this.commitRect(a, b, D.tool === 'crect' ? last : null); this.endDraw(); break;
+      }
+      case 'circle': { const r = d2(p, last); if (r < tiny) return; this.commitCurves([{ t: 'circle', c: last, r }]); this.endDraw(); break; }
+      case 'polygon': { const r = d2(p, last); if (r < tiny) return; this.commitPolygon(last, p, D.sides); this.endDraw(); break; }
+      case 'arc':
+        if (D.pts.length === 1) { if (d2(p, last) < tiny) return; D.pts.push(p); this.setHint('Tap a point on the arc'); break; }
+        { const a = arc3(D.pts[0], D.pts[1], p); if (!a) return; this.commitCurves([a]); this.endDraw(); } break;
+      case 'slot':
+        if (D.pts.length === 1) { if (d2(p, last) < tiny) return; D.pts.push(p); this.setHint('Tap to set the width'); break; }
+        this.commitSlot(D.pts[0], D.pts[1], p); this.endDraw(); break;
+      case 'spline':
+        if (d2(p, last) < tiny) { if (D.pts.length >= 2) this.commitCurves([{ t: 'spline', ctrl: D.pts, pts: catmull(D.pts) }]); this.endDraw(); return; }
+        D.pts.push(p); if (d2(p, D.pts[0]) < tiny && D.pts.length > 3) { D.pts[D.pts.length - 1] = [...D.pts[0]]; this.commitCurves([{ t: 'spline', ctrl: D.pts, pts: catmull(D.pts, true) }]); this.endDraw(); return; }
+        break;
+    }
+    this.renderDraft();
+  };
+
+  // ---------- שמירת עקומות ----------
+  P.commitCurves = function (curves, group) {
+    const D = this.draw; const sk = D.sk;
+    this.pushUndo();
+    if (D.skNew) { this.doc.sketches.push(sk); D.skNew = false; }
+    if (sk.hidden) sk.hidden = false;
+    const ids = [];
+    for (const c of curves) { c.id = this.newId('c'); if (group) c.g = group; sk.curves.push(c); ids.push(c.id); }
+    D.cands = null;
+    this.sel = ids.map((cid) => ({ kind: 'curve', skId: sk.id, cid })); this.softSel = true;
+    this.refreshSketches(); this.scheduleSave(); this.refreshUI();
+  };
+  P.commitRect = function (a, b, center) {
+    const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    const g = 'g' + this.doc.nid; const D = this.draw;
+    D.sk.groups = D.sk.groups || {}; D.sk.groups[g] = { type: 'rect', anchor: center || a, center: !!center };
+    const P4 = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    this.commitCurves(P4.map((p, i) => ({ t: 'line', a: p, b: P4[(i + 1) % 4] })), g);
+  };
+  P.commitPolygon = function (c, p, n) {
+    const r = d2(p, c), a0 = Math.atan2(p[1] - c[1], p[0] - c[0]);
+    const V = []; for (let i = 0; i < n; i++) V.push([c[0] + r * Math.cos(a0 + (i * 2 * Math.PI) / n), c[1] + r * Math.sin(a0 + (i * 2 * Math.PI) / n)]);
+    const g = 'g' + this.doc.nid; this.draw.sk.groups = this.draw.sk.groups || {}; this.draw.sk.groups[g] = { type: 'polygon', c, r, n, a0 };
+    this.commitCurves(V.map((q, i) => ({ t: 'line', a: q, b: V[(i + 1) % n] })), g);
+  };
+  P.commitSlot = function (A, B, p) {
+    const L = d2(A, B); const d = [(B[0] - A[0]) / L, (B[1] - A[1]) / L]; const nrm = [-d[1], d[0]];
+    const r = Math.max(this.scene.wpp * 2, Math.abs((p[0] - A[0]) * nrm[0] + (p[1] - A[1]) * nrm[1]));
+    const off = (q, s) => [q[0] + nrm[0] * r * s, q[1] + nrm[1] * r * s];
+    const an = Math.atan2(nrm[1], nrm[0]);
+    const g = 'g' + this.doc.nid; this.draw.sk.groups = this.draw.sk.groups || {}; this.draw.sk.groups[g] = { type: 'slot' };
+    this.commitCurves([
+      { t: 'line', a: off(A, 1), b: off(B, 1) }, { t: 'arc', c: B, r, a0: an - Math.PI, a1: an },
+      { t: 'line', a: off(B, -1), b: off(A, -1) }, { t: 'arc', c: A, r, a0: an, a1: an + Math.PI },
+    ], g);
+    // קצוות מדויקים
+    const sk = this.draw.sk; const cs = sk.curves.slice(-4); const e1 = arcEnds(cs[1]), e3 = arcEnds(cs[3]);
+    cs[0].b = e1[1]; cs[2].a = e1[0]; cs[2].b = e3[1]; cs[0].a = e3[0];
+    this.regCache.delete(sk.id); this.refreshSketches();
+  };
+
+  // ---------- טיוטה על המסך ----------
+  P.renderDraft = function () {
+    const S = this.scene; const D = this.draw; S.clear('draft'); S.beginLabels('dr:');
+    if (!D) { S.endLabels('dr:'); return; }
+    const f = D.frame; const W = (p) => toWorld(f, p[0], p[1]);
+    const segs = []; const addPoly = (P2) => { for (let i = 0; i + 1 < P2.length; i++) segs.push(...W(P2[i]), ...W(P2[i + 1])); };
+    const last = D.pts[D.pts.length - 1]; const p = D.cur || last;
+    let lbl = null;
+    switch (D.tool) {
+      case 'line': if (d2(p, last) > 0) { addPoly([last, p]); lbl = { at: [(last[0] + p[0]) / 2, (last[1] + p[1]) / 2], text: fmt(d2(p, last)) + ' mm', key: 'len' }; } break;
+      case 'rect': case 'crect': {
+        const [a, b] = D.tool === 'rect' ? [last, p] : [[2 * last[0] - p[0], 2 * last[1] - p[1]], p];
+        addPoly([a, [b[0], a[1]], b, [a[0], b[1]], a]);
+        lbl = { at: [(a[0] + b[0]) / 2, Math.min(a[1], b[1])], text: `${fmt(Math.abs(b[0] - a[0]))} × ${fmt(Math.abs(b[1] - a[1]))}`, key: 'wh' }; break;
+      }
+      case 'circle': { const r = d2(p, last); if (r > 0) { addPoly(curvePts({ t: 'circle', c: last, r })); addPoly([last, p]); lbl = { at: p, text: 'Ø ' + fmt(2 * r), key: 'dia' }; } break; }
+      case 'polygon': { const r = d2(p, last); if (r > 0) { const a0 = Math.atan2(p[1] - last[1], p[0] - last[0]); const V = []; for (let i = 0; i <= D.sides; i++) V.push([last[0] + r * Math.cos(a0 + (i * 2 * Math.PI) / D.sides), last[1] + r * Math.sin(a0 + (i * 2 * Math.PI) / D.sides)]); addPoly(V); lbl = { at: p, text: `${D.sides} sides · R ${fmt(r)}`, key: 'poly' }; } break; }
+      case 'arc': if (D.pts.length === 1) addPoly([last, p]); else { const a = arc3(D.pts[0], D.pts[1], p); if (a) { addPoly(curvePts(a)); lbl = { at: p, text: 'R ' + fmt(a.r), key: 'r' }; } else addPoly([D.pts[0], D.pts[1]]); } break;
+      case 'slot': if (D.pts.length === 1) addPoly([last, p]); else { const A = D.pts[0], B = D.pts[1]; const L = d2(A, B); const n = [-(B[1] - A[1]) / L, (B[0] - A[0]) / L]; const r = Math.abs((p[0] - A[0]) * n[0] + (p[1] - A[1]) * n[1]); addPoly([[A[0] + n[0] * r, A[1] + n[1] * r], [B[0] + n[0] * r, B[1] + n[1] * r]]); addPoly([[A[0] - n[0] * r, A[1] - n[1] * r], [B[0] - n[0] * r, B[1] - n[1] * r]]); lbl = { at: p, text: 'W ' + fmt(2 * r), key: 'w' }; } break;
+      case 'spline': addPoly(catmull([...D.pts, p])); break;
+    }
+    if (segs.length) S.groups.draft.add(S.segs(segs, 0x3d6bff, 2.6, { depthTest: false, order: 20 }));
+    // נקודות שהונחו + נקודת הצמדה
+    const dots = [...D.pts.map((q) => ({ q, c: 0x3d6bff })), { q: p, c: D.snapInfo && D.snapInfo.kind !== 'free' ? 0xff8a00 : 0x3d6bff }];
+    for (const { q, c } of dots) { const m = new THREE.Mesh(new THREE.CircleGeometry(S.wpp * 4, 20), new THREE.MeshBasicMaterial({ color: c, depthTest: false, side: THREE.DoubleSide })); m.position.set(...W(q)); m.quaternion.copy(S.camera.quaternion); m.renderOrder = 22; S.groups.draft.add(m); }
+    for (const [a, b] of (D.snapInfo && D.snapInfo.guides) || []) S.groups.draft.add(S.segs([...W(a), ...W(b)], 0xff8a00, 1.2, { dashed: true, depthTest: false, order: 19, dash: 4, gap: 4 }));
+    if (D.snapInfo && !['free', 'h', 'v'].includes(D.snapInfo.kind)) S.label('dr:snap', D.snapInfo.kind, W(p), 'snaptag');
+    if (lbl) {
+      S.label('dr:dim', lbl.text, W(lbl.at), 'dimpill live', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.liveDim()); });
+    }
+    S.endLabels('dr:'); S.render();
+  };
+  // הקלדת מידה בזמן ציור
+  P.liveDim = function () {
+    const D = this.draw; if (!D) return; const last = D.pts[D.pts.length - 1]; const p = D.cur || last;
+    const dir = d2(p, last) > 1e-9 ? [(p[0] - last[0]) / d2(p, last), (p[1] - last[1]) / d2(p, last)] : [1, 0];
+    if (D.tool === 'line') this.numpad('Length', d2(p, last), 'mm', (v) => { if (v > 0) this.addPoint([last[0] + dir[0] * v, last[1] + dir[1] * v]); });
+    else if (D.tool === 'rect' || D.tool === 'crect') {
+      const sx = Math.sign(p[0] - last[0]) || 1, sy = Math.sign(p[1] - last[1]) || 1; const k = D.tool === 'crect' ? 0.5 : 1;
+      this.numpad('Width', Math.abs(p[0] - last[0]) / k, 'mm', (w) => this.numpad('Height', Math.abs(p[1] - last[1]) / k, 'mm', (hh) => { if (w > 0 && hh > 0) this.addPoint([last[0] + sx * w * k, last[1] + sy * hh * k]); }));
+    } else if (D.tool === 'circle') this.numpad('Diameter', 2 * d2(p, last), 'mm', (v) => { if (v > 0) this.addPoint([last[0] + dir[0] * v / 2, last[1] + dir[1] * v / 2]); });
+    else if (D.tool === 'polygon') this.numpad('Number of sides', D.sides, '', (n) => { D.sides = this.lastSides = Math.max(3, Math.min(64, Math.round(n))); this.renderDraft(); });
+    else if (D.tool === 'slot' && D.pts.length === 2) { const A = D.pts[0], B = D.pts[1]; const L = d2(A, B); const n = [-(B[1] - A[1]) / L, (B[0] - A[0]) / L]; this.numpad('Width', 10, 'mm', (w) => this.addPoint([A[0] + n[0] * w / 2, A[1] + n[1] * w / 2])); }
+  };
+
+  // ---------- מידות של עקומות נבחרות (עריכה) ----------
+  P.renderDims = function () {
+    const S = this.scene; S.beginLabels('dm:');
+    if (!this.draw && !this.op) {
+      const curves = this.sel.filter((s) => s.kind === 'curve');
+      const doneG = new Set();
+      for (const it of curves.slice(0, 12)) {
+        const sk = this.sk(it.skId); const c = sk && sk.curves.find((x) => x.id === it.cid); if (!c) continue;
+        const W = (p) => toWorld(sk.frame, p[0], p[1]);
+        const pill = (key, text, at, fn) => S.label('dm:' + key, text, W(at), 'dimpill', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => el._fn && el._fn()); })._fn = fn;
+        const grp = c.g && sk.groups && sk.groups[c.g];
+        if (grp && grp.type === 'rect' && !doneG.has(c.g)) {
+          doneG.add(c.g); const ls = sk.curves.filter((x) => x.g === c.g); const xs = ls.flatMap((l) => [l.a[0], l.b[0]]), ys = ls.flatMap((l) => [l.a[1], l.b[1]]);
+          const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+          pill(c.g + 'w', fmt(x1 - x0), [(x0 + x1) / 2, y0], () => this.numpad('Width', x1 - x0, 'mm', (v) => this.editRect(sk, c.g, 'w', v)));
+          pill(c.g + 'h', fmt(y1 - y0), [x1, (y0 + y1) / 2], () => this.numpad('Height', y1 - y0, 'mm', (v) => this.editRect(sk, c.g, 'h', v)));
+          continue;
+        }
+        if (grp && grp.type === 'rect') continue;
+        if (c.t === 'line') pill(c.id, fmt(d2(c.a, c.b)), [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2], () => this.numpad('Length', d2(c.a, c.b), 'mm', (v) => this.editLine(sk, c, v)));
+        if (c.t === 'circle') pill(c.id, 'Ø' + fmt(2 * c.r), [c.c[0] + c.r * 0.7071, c.c[1] + c.r * 0.7071], () => this.numpad('Diameter', 2 * c.r, 'mm', (v) => { if (v <= 0) return; this.pushUndo(); c.r = v / 2; this.changed(); }));
+        if (c.t === 'arc') { const m = (c.a0 + c.a1 + (c.a1 < c.a0 ? 2 * Math.PI : 0)) / 2; pill(c.id, 'R' + fmt(c.r), [c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)], () => this.numpad('Radius', c.r, 'mm', (v) => this.editArc(sk, c, v))); }
+      }
+    }
+    S.endLabels('dm:');
+  };
+  P.movePt = function (sk, from, to, skip) {
+    const tol = 1e-6 * (1 + Math.abs(from[0]) + Math.abs(from[1]));
+    for (const c of sk.curves) {
+      if (c === skip) continue;
+      if (c.t === 'line') { if (d2(c.a, from) < tol) c.a = [...to]; if (d2(c.b, from) < tol) c.b = [...to]; }
+    }
+  };
+  P.editLine = function (sk, c, L) {
+    if (!(L > 0)) return; this.pushUndo();
+    const d = d2(c.a, c.b); const nb = [c.a[0] + ((c.b[0] - c.a[0]) * L) / d, c.a[1] + ((c.b[1] - c.a[1]) * L) / d];
+    this.movePt(sk, c.b, nb, c); c.b = nb; this.changed();
+  };
+  P.editArc = function (sk, c, r) {
+    if (!(r > 0)) return; this.pushUndo();
+    const [a0, b0] = arcEnds(c); c.r = r; const [a1, b1] = arcEnds(c); this.movePt(sk, a0, a1, c); this.movePt(sk, b0, b1, c); this.changed();
+  };
+  P.editRect = function (sk, g, which, v) {
+    if (!(v > 0)) return; this.pushUndo();
+    const grp = sk.groups[g]; const ls = sk.curves.filter((x) => x.g === g);
+    const xs = ls.flatMap((l) => [l.a[0], l.b[0]]), ys = ls.flatMap((l) => [l.a[1], l.b[1]]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const map = (p) => {
+      let [x, y] = p;
+      if (which === 'w') { if (grp.center) { const cx = (x0 + x1) / 2; x = cx + (x < cx ? -v / 2 : v / 2); } else if (Math.abs(grp.anchor[0] - x1) < 1e-9) { if (Math.abs(x - x0) < 1e-9) x = x1 - v; } else if (Math.abs(x - x1) < 1e-9) x = x0 + v; }
+      else { if (grp.center) { const cy = (y0 + y1) / 2; y = cy + (y < cy ? -v / 2 : v / 2); } else if (Math.abs(grp.anchor[1] - y1) < 1e-9) { if (Math.abs(y - y0) < 1e-9) y = y1 - v; } else if (Math.abs(y - y1) < 1e-9) y = y0 + v; }
+      return [x, y];
+    };
+    const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const moves = corners.map((p) => [p, map(p)]).filter(([a, b]) => d2(a, b) > 0);
+    // שני שלבים כדי לא לדרוס פינות
+    const tmp = moves.map(([a], i) => [a, [1e9 + i, 1e9 + i]]);
+    for (const [a, t] of tmp) this.movePt(sk, a, t);
+    moves.forEach(([, b], i) => this.movePt(sk, tmp[i][1], b));
+    this.changed();
+  };
+}
+
+export function catmull(P2, closed) {
+  if (P2.length < 3) return P2.map((p) => [...p]);
+  const out = []; const n = P2.length;
+  const get = (i) => closed ? P2[((i % (n - 1)) + (n - 1)) % (n - 1)] : P2[Math.max(0, Math.min(n - 1, i))];
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+    for (let k = 0; k < 12; k++) {
+      const t = k / 12, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map((j) => 0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3)));
+    }
+  }
+  out.push([...P2[n - 1]]);
+  return out;
+}

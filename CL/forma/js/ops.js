@@ -1,0 +1,488 @@
+// Forma — פעולות מידול: Extrude, Revolve, Fillet/Chamfer, Shell, Move/Rotate, Mirror, Pattern, בוליאנים, מדידה
+import { M, v3, meshOf, edgeTool } from './geo.js';
+import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, pointInLoops, curvePts } from './kernel.js';
+import { THREE, segDT } from './scene.js';
+import { $, h, fmt } from './app.js';
+import { I } from './icons.js';
+
+const nice = (x) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, x)))); const m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
+const EPS = 0.02;
+function inside(mf, p) {
+  const c = M.Manifold.cube([EPS, EPS, EPS], true).translate(p);
+  const r = mf.intersect(c); const v = r.volume(); c.delete(); r.delete();
+  return v > EPS * EPS * EPS * 0.4;
+}
+function overlaps(a, b) { const r = a.intersect(b); const v = r.volume(); r.delete(); return v > 1e-6 * Math.max(1, Math.min(a.volume(), b.volume())); }
+function unionAll(list) { let u = list[0]; for (let i = 1; i < list.length; i++) u = u.add(list[i]); return u; }
+function rotAbout(o, d, ang) {
+  const [x, y, z] = v3.norm(d), c = Math.cos(ang), s = Math.sin(ang), t = 1 - c;
+  const R = [[t * x * x + c, t * x * y - s * z, t * x * z + s * y], [t * x * y + s * z, t * y * y + c, t * y * z - s * x], [t * x * z - s * y, t * y * z + s * x, t * z * z + c]];
+  const Ro = [0, 1, 2].map((i) => R[i][0] * o[0] + R[i][1] * o[1] + R[i][2] * o[2]); const tr = v3.sub(o, Ro);
+  return [R[0][0], R[1][0], R[2][0], 0, R[0][1], R[1][1], R[2][1], 0, R[0][2], R[1][2], R[2][2], 0, tr[0], tr[1], tr[2], 1];
+}
+function mirrorMat(o, n) {
+  n = v3.norm(n); const d = 2 * v3.dot(o, n);
+  return [1 - 2 * n[0] * n[0], -2 * n[1] * n[0], -2 * n[2] * n[0], 0, -2 * n[0] * n[1], 1 - 2 * n[1] * n[1], -2 * n[2] * n[1], 0, -2 * n[0] * n[2], -2 * n[1] * n[2], 1 - 2 * n[2] * n[2], 0, d * n[0], d * n[1], d * n[2], 1];
+}
+const center = (mf) => { const b = mf.boundingBox(); return [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2); };
+const MODE = [['auto', 'Auto'], ['new', 'New body'], ['add', 'Union'], ['cut', 'Subtract']];
+
+export function installOps(P) {
+  P.startOp = function (name) {
+    this.endDraw(); if (this.op) this.cancelOp(true);
+    if (this.tool && this.tool !== 'measure') this.tool = null;
+    this.measure = null;
+    const op = this['op_' + name]();
+    if (!op) return;
+    op.name = name; this.op = op; this.hov = null;
+    this.setHint(''); this.opChanged();
+  };
+  P.cancelOp = function (silent) {
+    if (!this.op) return;
+    this.op = null; this.previewBodies = null; this.gzDrag = null;
+    this.scene.clear('gizmo'); this.scene.setPreview([]); this.scene.beginLabels('gz:'); this.scene.endLabels('gz:');
+    $('#oppanel').classList.remove('on');
+    if (!silent) this.refreshAll();
+  };
+  P.commitOp = function () {
+    const op = this.op; if (!op) return;
+    let r; try { r = op.compute(true); } catch (e) { this.toast(e.message || 'Could not complete'); return; }
+    if (!r) { this.toast(op.prompt || 'Nothing to apply'); return; }
+    this.pushUndo();
+    this.doc.bodies = r.bodies;
+    if (op.after) op.after();
+    this.cancelOp(true); this.sel = []; this.changed();
+  };
+  P.opChanged = function () {
+    if (this._opRaf) return;
+    this._opRaf = requestAnimationFrame(() => { this._opRaf = null; this.opRecompute(); });
+  };
+  P.opRecompute = function () {
+    const op = this.op; if (!op) return;
+    op.err = null; let r = null;
+    try { r = op.compute(false); } catch (e) { op.err = e.message || String(e); }
+    this.previewBodies = r ? r.bodies : null;
+    this.scene.setBodies(this.previewBodies || this.doc.bodies);
+    this.scene.setPreview(r && r.ghosts ? r.ghosts : []);
+    this.scene.setHighlight(this.sel.filter((s) => s.kind === 'edge').map((s) => ({ kind: 'edge', pts: s.pts })));
+    this.drawGizmo(); this.renderOp(); this.renderCtx(); this.renderToolbar();
+  };
+  P.opTap = function (ev) {
+    const op = this.op;
+    if (this.gizmoHit(ev)) return;
+    if (!op.pickKinds || !op.pickKinds.length) return;
+    let it = this.pickAt(ev.sx, ev.sy, op.pickKinds.map((k) => (k === 'body' ? 'face' : k)));
+    if (it && op.pickKinds.includes('body') && it.kind === 'face' && !op.pickKinds.includes('face')) it = { kind: 'body', bodyId: it.bodyId };
+    if (!it) return;
+    if (op.onPick) op.onPick(it); else {
+      const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
+      if (i >= 0) this.sel.splice(i, 1); else this.sel.push(it);
+      if (op.resync) op.resync();
+    }
+    this.refreshSketches(); this.opChanged();
+  };
+
+  // ---------- פאנל הפעולה ----------
+  P.renderOp = function () {
+    const op = this.op; const el = $('#oppanel'); el.innerHTML = '';
+    if (!op) { el.classList.remove('on'); return; }
+    el.classList.add('on');
+    const rows = [];
+    rows.push(h('div', { cls: 'oph' }, h('span', { cls: 'opi', html: I[op.icon || op.name] }), h('b', {}, op.title),
+      h('button', { cls: 'ib sm', title: 'Cancel', html: I.close, onclick: () => this.cancelOp() }),
+      h('button', { cls: 'okb', title: 'Apply', html: I.check, onclick: () => this.commitOp() })));
+    if (op.need && op.need()) rows.push(h('div', { cls: 'opmsg' }, op.need()));
+    for (const f of op.fields || []) {
+      if (f.show && !f.show()) continue;
+      rows.push(h('div', { cls: 'opf' }, h('span', {}, f.label), h('button', { cls: 'val', onclick: () => this.numpad(f.label, f.get(), f.unit, (v) => { f.set(v); this.opChanged(); }) }, fmt(f.get(), 3), h('small', {}, f.unit || ''))));
+    }
+    for (const c of op.chips || []) {
+      if (c.show && !c.show()) continue;
+      rows.push(h('div', { cls: 'opc' }, c.label ? h('span', {}, c.label) : null, h('div', { cls: 'seg' }, ...c.options.map(([v, l]) => h('button', { cls: c.get() === v ? 'on' : '', onclick: () => { c.set(v); this.opChanged(); } }, l)))));
+    }
+    if (op.err) rows.push(h('div', { cls: 'operr' }, op.err));
+    el.append(...rows);
+  };
+
+  // ---------- Gizmo ----------
+  P.drawGizmo = function () {
+    const S = this.scene; S.clear('gizmo'); S.beginLabels('gz:');
+    const g = this.op && this.op.gizmo && this.op.gizmo(); this.gz = g || null;
+    if (!g) { S.endLabels('gz:'); return; }
+    const L = S.wpp * 95; g.handles = [];
+    const arrow = (o, d, col, key, len = L) => {
+      const tip = v3.add(o, v3.mul(d, len));
+      S.groups.gizmo.add(S.segs([...o, ...tip], col, 3.5, { depthTest: false, order: 30 }));
+      const hl = S.wpp * 18;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(hl * 0.42, hl, 24), new THREE.MeshBasicMaterial({ color: col, depthTest: false }));
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...d)); cone.position.set(...v3.add(tip, v3.mul(d, hl / 2))); cone.renderOrder = 31; S.groups.gizmo.add(cone);
+      g.handles.push({ key, a: o, b: v3.add(tip, v3.mul(d, hl)), d, len });
+      return tip;
+    };
+    const ball = (p, col = 0xffffff) => { const m = new THREE.Mesh(new THREE.SphereGeometry(S.wpp * 6, 20, 14), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); m.position.set(...p); m.renderOrder = 32; S.groups.gizmo.add(m); };
+    if (g.kind === 'arrow') {
+      const base = v3.add(g.origin, v3.mul(g.dir, g.value()));
+      const tip = arrow(base, g.dir, 0x3d6bff, 'arrow');
+      ball(base, 0x3d6bff);
+      S.label('gz:val', `${fmt(g.value(), 2)}<small>${g.unit || 'mm'}</small>`, tip, 'dimpill big', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
+    } else if (g.kind === 'move') {
+      const c = g.center; const cols = [0xe5484d, 0x30a46c, 0x3d6bff]; const ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+      ax.forEach((a, i) => arrow(c, a, cols[i], 'ax' + i, L * 0.9));
+      ax.forEach((a, i) => {
+        const u = Math.abs(a[0]) < 0.9 ? v3.norm(v3.cross(a, [1, 0, 0])) : v3.norm(v3.cross(a, [0, 1, 0])); const w = v3.cross(a, u); const r = L * 0.62;
+        const ring = []; const pts = [];
+        for (let k = 0; k <= 64; k++) { const an = (k / 64) * Math.PI * 2; const p = v3.add(c, v3.add(v3.mul(u, r * Math.cos(an)), v3.mul(w, r * Math.sin(an)))); ring.push(p); if (k) pts.push(...ring[k - 1], ...p); }
+        S.groups.gizmo.add(S.segs(pts, cols[i], 2.6, { depthTest: false, order: 30, opacity: 0.8 }));
+        g.handles.push({ key: 'rot' + i, ring, axis: a, center: c });
+      });
+      ball(c);
+      S.label('gz:val', g.label(), c, 'dimpill info');
+    }
+    S.endLabels('gz:'); S.render();
+  };
+  P.placeGizmoLabels = function () { };
+  P.gzType = function () { const f = this.op && this.op.fields && this.op.fields[0]; if (f) this.numpad(f.label, f.get(), f.unit, (v) => { f.set(v); this.opChanged(); }); };
+  P.gizmoHit = function (ev) {
+    const g = this.gz; if (!g || !g.handles) return null; const S = this.scene;
+    const tol = ev.type === 'touch' ? 30 : 18; let best = null, bd = tol;
+    for (const hd of g.handles) {
+      if (hd.ring) { for (let k = 0; k < hd.ring.length - 1; k++) { const { d } = segDT(ev.sx, ev.sy, S.project(hd.ring[k]), S.project(hd.ring[k + 1])); if (d < bd) { bd = d; best = hd; } } }
+      else { const { d } = segDT(ev.sx, ev.sy, S.project(hd.a), S.project(hd.b)); if (d - 8 < bd) { bd = d - 8; best = hd; } }
+    }
+    return best;
+  };
+  P.gizmoGrab = function (ev, anywhere) {
+    const g = this.gz; if (!g) return false; const S = this.scene;
+    let hd = this.gizmoHit(ev);
+    if (!hd && anywhere && ev.type !== 'touch' && g.kind === 'arrow') hd = g.handles[0];
+    if (!hd) return false;
+    if (hd.ring) { const c = S.project(hd.center); const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(S.camera.quaternion); this.gzDrag = { hd, c, a0: Math.atan2(ev.sy - c[1], ev.sx - c[0]), v0: g.getRot(), sign: new THREE.Vector3(...hd.axis).dot(camDir) > 0 ? 1 : -1 }; }
+    else { const a = S.project(hd.a), b = S.project(hd.b); this.gzDrag = { hd, sx: ev.sx, sy: ev.sy, dx: b[0] - a[0], dy: b[1] - a[1], L: v3.len(v3.sub(hd.b, hd.a)), v0: g.kind === 'arrow' ? g.value() : [...g.t()] }; }
+    return true;
+  };
+  P.gizmoDrag = function (ev) {
+    const d = this.gzDrag, g = this.gz; if (!d || !g) return;
+    if (d.hd.ring) {
+      let a = Math.atan2(ev.sy - d.c[1], ev.sx - d.c[0]) - d.a0; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI;
+      g.setRot(d.hd.axis, Math.round((d.v0 + d.sign * (-a * 180) / Math.PI) / 5) * 5);
+    } else {
+      const L2 = d.dx * d.dx + d.dy * d.dy || 1; const tt = (((ev.sx - d.sx) * d.dx + (ev.sy - d.sy) * d.dy) / L2) * d.L;
+      const inc = nice(this.scene.wpp * 4);
+      if (g.kind === 'arrow') g.set(Math.round((d.v0 + tt) / inc) * inc);
+      else { const i = +d.hd.key.slice(2); const nt = [...d.v0]; nt[i] = Math.round((d.v0[i] + tt) / inc) * inc; g.setT(nt); }
+    }
+    this.opChanged();
+  };
+
+  // ---------- עזר: מקורות לאקסטרוד ----------
+  P.extrudeSources = function () {
+    const out = [];
+    for (const it of this.sel) {
+      if (it.kind === 'region') {
+        const sk = this.sk(it.skId); const r = sk && this.regionsOf(sk).find((x) => x.key === it.key); if (!r) continue;
+        out.push({ frame: sk.frame, loops: r.loops, c: r.c, skId: sk.id, label: 'region' });
+      } else if (it.kind === 'face' && it.planar) {
+        const bv = this.scene.bodyViews.get(it.bodyId); const b0 = this.body(it.bodyId); if (!bv || !b0) continue;
+        if (!it.loops) { const fr = frameFor(it.normal, it.point); it.frame = fr; it.loops = faceLoops(bv.pos, bv.tris, bv.info.faces[it.face].tris, fr); const l = toLocal(fr, it.point); it.c = [l[0], l[1]]; }
+        out.push({ frame: it.frame, loops: it.loops, c: it.c, bodyId: it.bodyId, label: 'face' });
+      }
+    }
+    return out;
+  };
+  // החלת כלי על רשימת גופים לפי מצב
+  P.applyTool = function (bodies, tool, mode, probe, hint) {
+    const ghosts = [];
+    const n = probe ? probe.n : null;
+    if (mode === 'auto' && probe) {
+      const ahead = v3.add(probe.p, v3.mul(n, EPS * 3)), behind = v3.sub(probe.p, v3.mul(n, EPS * 3));
+      const cutB = bodies.find((b) => !b.hidden && inside(b.mf, ahead));
+      if (cutB) mode = 'cut'; else { const addB = bodies.find((b) => !b.hidden && inside(b.mf, behind)); mode = addB ? 'add' : hint || 'new'; }
+    } else if (mode === 'auto') mode = bodies.some((b) => !b.hidden && overlaps(b.mf, tool)) ? 'cut' : 'new';
+    if (mode === 'new') { bodies.push({ id: this.newId('b'), name: this.nextBodyNameIn(bodies), mf: tool }); ghosts.push({ mf: tool, kind: 'add' }); return { bodies, ghosts, mode }; }
+    if (mode === 'cut') {
+      let hit = false;
+      for (const b of bodies) if (!b.hidden && overlaps(b.mf, tool)) { b.mf = b.mf.subtract(tool); hit = true; }
+      ghosts.push({ mf: tool, kind: 'cut' });
+      if (!hit) throw new Error('Nothing to subtract from here');
+      return { bodies: bodies.filter((b) => !b.mf.isEmpty()), ghosts, mode };
+    }
+    // add: לגוף שנוגע/חופף
+    const behind = probe ? v3.sub(probe.p, v3.mul(n, EPS * 3)) : null;
+    let t = bodies.find((b) => !b.hidden && ((behind && inside(b.mf, behind)) || overlaps(b.mf, tool)));
+    if (!t) { bodies.push({ id: this.newId('b'), name: this.nextBodyNameIn(bodies), mf: tool }); return { bodies, ghosts, mode: 'new' }; }
+    t.mf = t.mf.add(tool);
+    // איחוד גופים נוספים שהכלי נוגע בהם
+    for (const b of bodies) if (b !== t && !b.hidden && overlaps(b.mf, tool)) { t.mf = t.mf.add(b.mf); b.mf = null; }
+    return { bodies: bodies.filter((b) => b.mf), ghosts, mode };
+  };
+  P.nextBodyNameIn = function (bodies) { let n = 1; while (bodies.some((b) => b.name === 'Body ' + n)) n++; return 'Body ' + n; };
+  P.cloneBodies = function () { return this.doc.bodies.map((b) => ({ ...b })); };
+
+  // ======================= Extrude =======================
+  P.op_extrude = function () {
+    const me = this; let d = null; let mode = 'auto'; let sym = 'one';
+    const srcs = () => me.extrudeSources();
+    const op = {
+      title: 'Extrude', pickKinds: ['region', 'face'],
+      need: () => (srcs().length ? '' : 'Select a closed region or a flat face'),
+      fields: [{ label: 'Distance', unit: 'mm', get: () => d ?? 0, set: (v) => { d = v; } }],
+      chips: [{ options: [['one', 'One side'], ['sym', 'Symmetric']], get: () => sym, set: (v) => { sym = v; } }, { options: MODE, get: () => mode, set: (v) => { mode = v; } }],
+      gizmo: () => { const s = srcs()[0]; if (!s) return null; return { kind: 'arrow', origin: toWorld(s.frame, s.c[0], s.c[1]), dir: s.frame.n, value: () => (sym === 'sym' ? d / 2 : d) || 0, set: (v) => { d = sym === 'sym' ? v * 2 : v; } }; },
+      compute: () => {
+        const S = srcs(); if (!S.length) return null;
+        if (d === null) { const onBody = S.some((s) => s.label === 'region' && me.sk(s.skId)?.bodyId && me.body(me.sk(s.skId).bodyId)); d = onBody ? -nice(me.modelSize() * 0.05) : nice(me.modelSize() * (S[0].label === 'face' ? 0.08 : 0.15)); }
+        if (Math.abs(d) < 1e-6) return null;
+        let bodies = me.cloneBodies(); let ghosts = [];
+        for (const s of S) {
+          const cs = csOf([s.loops]);
+          const tool = sym === 'sym' ? extrudeCS(cs, s.frame, -Math.abs(d) / 2, Math.abs(d) / 2) : extrudeCS(cs, s.frame, 0, d);
+          const p0 = toWorld(s.frame, s.c[0], s.c[1]);
+          const r = me.applyTool(bodies, tool, mode, sym === 'sym' ? null : { p: p0, n: v3.mul(s.frame.n, Math.sign(d)) }, s.bodyId ? 'add' : null);
+          bodies = r.bodies; ghosts = ghosts.concat(r.ghosts);
+        }
+        return { bodies, ghosts };
+      },
+      after: () => { for (const s of srcs()) if (s.skId) { const sk = me.sk(s.skId); if (sk) sk.hidden = true; } },
+    };
+    return op;
+  };
+
+  // ======================= Revolve =======================
+  P.op_revolve = function () {
+    const me = this; let ang = 360; let mode = 'auto'; let axis = null;
+    const regions = () => me.extrudeSources().filter((s) => s.skId);
+    const findAxis = () => {
+      if (axis) return axis;
+      const R = regions(); if (!R.length) return null; const sk = me.sk(R[0].skId);
+      const cur = me.sel.find((s) => s.kind === 'curve' && s.skId === sk.id && sk.curves.find((c) => c.id === s.cid)?.t === 'line');
+      const c = cur ? sk.curves.find((x) => x.id === cur.cid) : sk.curves.find((x) => x.t === 'line' && x.cons);
+      return c ? { a: c.a, b: c.b } : null;
+    };
+    return {
+      title: 'Revolve', pickKinds: ['region', 'curve', 'edge'],
+      need: () => (!regions().length ? 'Select a closed region' : !findAxis() ? 'Tap a line or an edge to use as the axis' : ''),
+      onPick: (it) => {
+        const R = regions();
+        if (it.kind === 'region') { const k = me.itemKey(it); const i = me.sel.findIndex((s) => me.itemKey(s) === k); if (i >= 0) me.sel.splice(i, 1); else me.sel.push(it); return; }
+        if (!R.length) return; const fr = R[0].frame;
+        if (it.kind === 'curve') { const c = me.sk(it.skId).curves.find((x) => x.id === it.cid); if (c && c.t === 'line') { const A = toLocal(fr, toWorld(me.sk(it.skId).frame, ...c.a)), B = toLocal(fr, toWorld(me.sk(it.skId).frame, ...c.b)); axis = { a: [A[0], A[1]], b: [B[0], B[1]] }; } }
+        if (it.kind === 'edge' && it.edge.kind === 'line') { const A = toLocal(fr, it.edge.a), B = toLocal(fr, it.edge.b); if (Math.abs(A[2]) < 0.01 && Math.abs(B[2]) < 0.01) axis = { a: [A[0], A[1]], b: [B[0], B[1]] }; else me.toast('The axis must lie in the sketch plane'); }
+      },
+      fields: [{ label: 'Angle', unit: '°', get: () => ang, set: (v) => { ang = Math.max(-360, Math.min(360, v)); } }],
+      chips: [{ options: MODE, get: () => mode, set: (v) => { mode = v; } }],
+      compute: () => {
+        const R = regions(); const ax = findAxis(); if (!R.length || !ax) return null;
+        const tool = revolveCS(R.map((s) => s.loops), R[0].frame, ax.a, ax.b, ang);
+        return me.applyTool(me.cloneBodies(), tool, mode, null);
+      },
+      after: () => { for (const s of regions()) { const sk = me.sk(s.skId); if (sk) sk.hidden = true; } },
+    };
+  };
+
+  // ======================= Fillet / Chamfer =======================
+  P.op_fillet = function () { return this.edgeOp('fillet'); };
+  P.op_chamfer = function () { return this.edgeOp('chamfer'); };
+  P.edgeOp = function (kind) {
+    const me = this; let r = null;
+    const edges = () => me.sel.filter((s) => s.kind === 'edge');
+    return {
+      title: kind === 'fillet' ? 'Fillet' : 'Chamfer', pickKinds: ['edge'],
+      need: () => (edges().length ? '' : 'Tap the edges to round'),
+      fields: [{ label: kind === 'fillet' ? 'Radius' : 'Distance', unit: 'mm', get: () => r ?? 0, set: (v) => { r = Math.max(0, v); } }],
+      gizmo: () => {
+        const e = edges()[0]; if (!e) return null; const b = me.body(e.bodyId); if (!b) return null;
+        const c = center(b.mf); const ed = e.edge.kind === 'line' ? v3.norm(v3.sub(e.edge.b, e.edge.a)) : e.edge.ax;
+        let dir = v3.sub(e.point, c); dir = v3.norm(v3.sub(dir, v3.mul(ed, v3.dot(dir, ed))));
+        return { kind: 'arrow', origin: e.point, dir, value: () => r || 0, set: (v) => { r = Math.max(0, v); } };
+      },
+      compute: () => {
+        const E = edges(); if (!E.length) return null;
+        if (r === null) r = nice(me.modelSize() * 0.03);
+        if (r <= 0) return null;
+        const bodies = me.cloneBodies();
+        const byBody = new Map(); for (const e of E) { if (!byBody.has(e.bodyId)) byBody.set(e.bodyId, []); byBody.get(e.bodyId).push(e); }
+        for (const [bid, list] of byBody) {
+          const b = bodies.find((x) => x.id === bid); if (!b) continue;
+          const m = meshOf(b.mf); const bb = b.mf.boundingBox(); const scale = Math.max(...bb.max.map((x, k) => Math.abs(x - bb.min[k])), 1);
+          const cuts = [], adds = [];
+          for (const e of list) {
+            let t; try { t = edgeTool(b.mf, m, e.edge, r, kind, scale); } catch (er) { throw new Error(er.message === 'flatEdge' ? 'This edge is smooth — pick a sharp edge' : 'This edge can’t be rounded'); }
+            (t.op === 'cut' ? cuts : adds).push(t.tool);
+          }
+          let res = b.mf; if (cuts.length) res = res.subtract(unionAll(cuts)); if (adds.length) res = res.add(unionAll(adds));
+          if (res.isEmpty()) throw new Error('Radius too large'); b.mf = res;
+        }
+        return { bodies, ghosts: [] };
+      },
+    };
+  };
+
+  // ======================= Shell =======================
+  P.op_shell = function () {
+    const me = this; let t = null;
+    const faces = () => me.sel.filter((s) => s.kind === 'face' || s.kind === 'body');
+    return {
+      title: 'Shell', pickKinds: ['face'],
+      need: () => (faces().length ? '' : 'Tap the face(s) to open, or a body to hollow'),
+      fields: [{ label: 'Thickness', unit: 'mm', get: () => t ?? 0, set: (v) => { t = Math.max(0.01, v); } }],
+      compute: () => {
+        const F = faces(); if (!F.length) return null;
+        if (t === null) t = nice(me.modelSize() * 0.02);
+        const bodies = me.cloneBodies(); const b = bodies.find((x) => x.id === F[0].bodyId); if (!b) return null;
+        b.mf = b.mf.subtract(shellCore(b.mf, t, F.filter((f) => f.kind === 'face').map((f) => f.normal)));
+        return { bodies, ghosts: [] };
+      },
+    };
+  };
+
+  // ======================= Move / Rotate =======================
+  P.op_move = function () {
+    const me = this; let T = [0, 0, 0]; let rot = { axis: [0, 0, 1], angle: 0 }; let copy = 'move';
+    const ids = () => [...new Set(me.sel.filter((s) => s.bodyId).map((s) => s.bodyId))];
+    const ctr = () => { const b = new THREE.Box3(); for (const id of ids()) { const bb = me.body(id)?.mf.boundingBox(); if (bb) { b.expandByPoint(new THREE.Vector3(...bb.min)); b.expandByPoint(new THREE.Vector3(...bb.max)); } } return b.isEmpty() ? [0, 0, 0] : b.getCenter(new THREE.Vector3()).toArray(); };
+    let C0 = null;
+    return {
+      title: 'Move', pickKinds: ['body'],
+      need: () => (ids().length ? '' : 'Tap the bodies to move'),
+      fields: [
+        { label: 'X', unit: 'mm', get: () => T[0], set: (v) => { T[0] = v; } }, { label: 'Y', unit: 'mm', get: () => T[1], set: (v) => { T[1] = v; } }, { label: 'Z', unit: 'mm', get: () => T[2], set: (v) => { T[2] = v; } },
+        { label: 'Rotate', unit: '°', get: () => rot.angle, set: (v) => { rot.angle = v; } },
+      ],
+      chips: [{ label: 'Axis', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], get: () => ['x', 'y', 'z'][rot.axis.indexOf(1)], set: (v) => { rot.axis = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[v]; } }, { options: [['move', 'Move'], ['copy', 'Copy']], get: () => copy, set: (v) => { copy = v; } }],
+      resync: () => { C0 = null; },
+      gizmo: () => { if (!ids().length) return null; if (!C0) C0 = ctr(); return { kind: 'move', center: v3.add(C0, T), t: () => T, setT: (nt) => { T = nt; }, getRot: () => rot.angle, setRot: (axis, deg) => { rot = { axis, angle: deg }; }, label: () => `Δ ${T.map((x) => fmt(x, 1)).join(', ')}${rot.angle ? ` · ${fmt(rot.angle)}°` : ''}` }; },
+      compute: () => {
+        const I2 = ids(); if (!I2.length) return null; if (!C0) C0 = ctr();
+        let m = rot.angle ? rotAbout(C0, rot.axis, (rot.angle * Math.PI) / 180) : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        m = m.slice(); m[12] += T[0]; m[13] += T[1]; m[14] += T[2];
+        const bodies = me.cloneBodies();
+        for (const id of I2) { const b = bodies.find((x) => x.id === id); if (!b) continue; const nm = b.mf.transform(m); if (copy === 'copy') bodies.push({ id: me.newId('b'), name: b.name + ' copy', mf: nm, color: b.color }); else b.mf = nm; }
+        return { bodies, ghosts: [] };
+      },
+    };
+  };
+
+  // ======================= Mirror =======================
+  P.op_mirror = function () {
+    const me = this; let plane = 'yz'; let merge = 'copy'; let facePlane = null;
+    const ids = () => [...new Set(me.sel.filter((s) => s.kind === 'body' || (s.kind === 'face' && !facePlane)).map((s) => s.bodyId))];
+    return {
+      title: 'Mirror', pickKinds: ['body', 'face'],
+      need: () => (ids().length ? (plane === 'face' && !facePlane ? 'Tap a flat face to mirror about' : '') : 'Tap the bodies to mirror'),
+      onPick: (it) => {
+        if (plane === 'face' && it.kind === 'face' && it.planar) { facePlane = { o: it.point, n: it.normal }; return; }
+        const b = { kind: 'body', bodyId: it.bodyId }; const i = me.sel.findIndex((s) => s.bodyId === it.bodyId); if (i >= 0) me.sel.splice(i, 1); else me.sel.push(b);
+      },
+      chips: [{ label: 'Plane', options: [['yz', 'YZ'], ['xz', 'XZ'], ['xy', 'XY'], ['face', 'Face']], get: () => plane, set: (v) => { plane = v; } }, { options: [['copy', 'Copy'], ['merge', 'Merge']], get: () => merge, set: (v) => { merge = v; } }],
+      compute: () => {
+        const I2 = ids(); if (!I2.length) return null;
+        let o = [0, 0, 0], n = { yz: [1, 0, 0], xz: [0, 1, 0], xy: [0, 0, 1] }[plane];
+        if (plane === 'face') { if (!facePlane) return null; o = facePlane.o; n = facePlane.n; }
+        const m = mirrorMat(o, n); const bodies = me.cloneBodies();
+        for (const id of I2) { const b = bodies.find((x) => x.id === id); if (!b) continue; const nm = b.mf.transform(m); if (merge === 'merge') b.mf = b.mf.add(nm); else bodies.push({ id: me.newId('b'), name: b.name + ' mirror', mf: nm, color: b.color }); }
+        return { bodies, ghosts: [] };
+      },
+    };
+  };
+
+  // ======================= Pattern =======================
+  P.op_pattern = function () {
+    const me = this; let type = 'lin'; let n = 3; let sp = null; let dir = 'x'; let ang = 360; let merge = 'sep';
+    const ids = () => [...new Set(me.sel.filter((s) => s.bodyId).map((s) => s.bodyId))];
+    return {
+      title: 'Pattern', pickKinds: ['body'],
+      need: () => (ids().length ? '' : 'Tap the bodies to repeat'),
+      fields: [
+        { label: 'Count', unit: '', get: () => n, set: (v) => { n = Math.max(2, Math.min(200, Math.round(v))); } },
+        { label: 'Spacing', unit: 'mm', get: () => sp ?? 0, set: (v) => { sp = v; }, show: () => type === 'lin' },
+        { label: 'Total angle', unit: '°', get: () => ang, set: (v) => { ang = v; }, show: () => type === 'circ' },
+      ],
+      chips: [{ options: [['lin', 'Linear'], ['circ', 'Circular']], get: () => type, set: (v) => { type = v; } }, { label: type === 'lin' ? 'Direction' : 'Axis', options: [['x', 'X'], ['y', 'Y'], ['z', 'Z']], get: () => dir, set: (v) => { dir = v; } }, { options: [['sep', 'Separate'], ['merge', 'Merge']], get: () => merge, set: (v) => { merge = v; } }],
+      compute: () => {
+        const I2 = ids(); if (!I2.length) return null; const bodies = me.cloneBodies();
+        const D = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[dir];
+        for (const id of I2) {
+          const b = bodies.find((x) => x.id === id); if (!b) continue;
+          if (sp === null) { const bb = b.mf.boundingBox(); sp = nice((bb.max[0] - bb.min[0]) * 1.5); }
+          for (let i = 1; i < n; i++) {
+            let nm;
+            if (type === 'lin') nm = b.mf.translate(v3.mul(D, sp * i));
+            else { const step = Math.abs(ang) >= 360 ? ang / n : ang / (n - 1); nm = b.mf.transform(rotAbout([0, 0, 0], D, (step * i * Math.PI) / 180)); }
+            if (merge === 'merge') b.mf = b.mf.add(nm); else bodies.push({ id: me.newId('b'), name: `${b.name} (${i + 1})`, mf: nm, color: b.color });
+          }
+        }
+        return { bodies, ghosts: [] };
+      },
+    };
+  };
+
+  // ======================= בוליאנים =======================
+  P.op_union = function () { return this.boolOp('union'); };
+  P.op_subtract = function () { return this.boolOp('subtract'); };
+  P.op_intersect = function () { return this.boolOp('intersect'); };
+  P.boolOp = function (kind) {
+    const me = this; let keep = 'no';
+    const ids = () => [...new Set(me.sel.filter((s) => s.bodyId).map((s) => s.bodyId))];
+    return {
+      title: kind[0].toUpperCase() + kind.slice(1), pickKinds: ['body'],
+      need: () => (ids().length < 2 ? (kind === 'subtract' ? 'Tap the target body first, then the bodies to subtract' : 'Tap two or more bodies') : ''),
+      chips: kind === 'subtract' ? [{ label: 'Keep tools', options: [['no', 'No'], ['yes', 'Yes']], get: () => keep, set: (v) => { keep = v; } }] : [],
+      compute: () => {
+        const I2 = ids(); if (I2.length < 2) return null; const bodies = me.cloneBodies();
+        const [t, ...rest] = I2.map((id) => bodies.find((b) => b.id === id));
+        for (const b of rest) { t.mf = kind === 'union' ? t.mf.add(b.mf) : kind === 'subtract' ? t.mf.subtract(b.mf) : t.mf.intersect(b.mf); }
+        if (t.mf.isEmpty()) throw new Error('The result is empty');
+        const drop = new Set(kind === 'subtract' && keep === 'yes' ? [] : rest.map((b) => b.id));
+        return { bodies: bodies.filter((b) => !drop.has(b.id)), ghosts: kind === 'subtract' && keep === 'yes' ? [] : rest.map((b) => ({ mf: b.mf, kind: kind === 'subtract' ? 'cut' : 'ghost' })) };
+      },
+    };
+  };
+
+  // ======================= מדידה =======================
+  P.measureTap = function (ev) {
+    const it = this.pickAt(ev.sx, ev.sy, ['curve', 'edge', 'face']);
+    const m = this.measure || (this.measure = { picks: [] });
+    if (!it) { m.picks = []; m.text = ''; this.sel = []; this.refreshAll(); return; }
+    if (m.picks.length >= 2) m.picks = [];
+    m.picks.push(it); this.sel = [...m.picks];
+    m.text = this.measureText(m.picks);
+    this.refreshSketches(); this.refreshUI();
+  };
+  P.measureText = function (P2) {
+    const pt = (it) => it.point || (it.edge && it.edge.kind === 'line' ? v3.mul(v3.add(it.edge.a, it.edge.b), 0.5) : it.edge ? it.edge.c : null);
+    if (P2.length === 1) return '';
+    const [a, b] = P2;
+    if (a.kind === 'face' && b.kind === 'face' && a.planar && b.planar && Math.abs(v3.dot(a.normal, b.normal)) > 0.9999) return `Distance ${fmt(Math.abs(v3.dot(v3.sub(b.point, a.point), a.normal)), 3)} mm`;
+    if (a.kind === 'edge' && b.kind === 'edge' && a.edge.kind === 'line' && b.edge.kind === 'line') {
+      const da = v3.norm(v3.sub(a.edge.b, a.edge.a)), db = v3.norm(v3.sub(b.edge.b, b.edge.a));
+      if (Math.abs(v3.dot(da, db)) > 0.9999) { const w = v3.sub(b.edge.a, a.edge.a); return `Distance ${fmt(v3.len(v3.sub(w, v3.mul(da, v3.dot(w, da)))), 3)} mm`; }
+      return `Angle ${fmt((Math.acos(Math.min(1, Math.abs(v3.dot(da, db)))) * 180) / Math.PI, 2)}°`;
+    }
+    if (a.kind === 'edge' && b.kind === 'edge' && a.edge.kind === 'arc' && b.edge.kind === 'arc') return `Center distance ${fmt(v3.len(v3.sub(a.edge.c, b.edge.c)), 3)} mm`;
+    const pa = pt(a), pb = pt(b); if (pa && pb) return `Distance ${fmt(v3.len(v3.sub(pa, pb)), 3)} mm`;
+    return '';
+  };
+}
+
+// גרעין ל-Shell: חלקים עם חתך קבוע לאורך ציר (קופסאות, פרופילים משוכים, גלילים)
+function shellCore(mf, th, openNormals) {
+  const mesh = meshOf(mf); const nt = mesh.tris.length / 3; const normals = [];
+  for (let t = 0; t < nt; t++) { const P = (k) => { const i = mesh.tris[t * 3 + k]; return [mesh.verts[i * 3], mesh.verts[i * 3 + 1], mesh.verts[i * 3 + 2]]; }; const a = P(0), b = P(1), c = P(2); normals.push(v3.norm(v3.cross(v3.sub(b, a), v3.sub(c, a)))); }
+  const cands = []; if (openNormals.length) cands.push(v3.norm(openNormals[0])); cands.push([0, 0, 1], [0, 1, 0], [1, 0, 0]);
+  for (const n of normals) if (!cands.some((c) => Math.abs(v3.dot(c, n)) > 0.9999)) cands.push(n);
+  const vol = mf.volume();
+  for (const ax of cands) {
+    if (!normals.every((n) => { const d = Math.abs(v3.dot(n, ax)); return d > 0.9999 || d < 1e-3; })) continue;
+    const X = v3.norm(Math.abs(ax[0]) < 0.9 ? v3.cross([1, 0, 0], ax) : v3.cross([0, 1, 0], ax)); const Y = v3.cross(ax, X);
+    const toL = [X[0], Y[0], ax[0], 0, X[1], Y[1], ax[1], 0, X[2], Y[2], ax[2], 0, 0, 0, 0, 1]; const toW = [...X, 0, ...Y, 0, ...ax, 0, 0, 0, 0, 1];
+    const loc = mf.transform(toL); const bb = loc.boundingBox(); const z0 = bb.min[2], z1 = bb.max[2];
+    const sec = loc.slice((z0 + z1) / 2); const area = sec.area();
+    if (Math.abs(area * (z1 - z0) - vol) > 0.01 * vol) continue;
+    const inner = sec.offset(-th, 'Miter'); if (inner.isEmpty()) throw new Error('Thickness is too large');
+    let a = z0 + th, c = z1 - th;
+    for (const o of openNormals) { const s = v3.dot(v3.norm(o), ax); if (s > 0.5) c = z1 + 1; else if (s < -0.5) a = z0 - 1; }
+    if (c <= a) throw new Error('Thickness is too large');
+    return inner.extrude(c - a).translate([0, 0, a]).transform(toW);
+  }
+  throw new Error('Shell works on parts with a constant cross-section (boxes, extrusions, cylinders)');
+}

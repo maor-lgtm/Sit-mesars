@@ -1,0 +1,544 @@
+// Forma — אפליקציית מידול ישיר לאייפד ועיפרון
+import { initKernel, M, v3, edgeFromSegments } from './geo.js';
+import { sketchRegions, curvePts, toWorld, frameFor, packBody, unpackBody, toSTL, parseSTL, meshFromTriangles, arcEnds } from './kernel.js';
+import { Scene3D, THREE, boxOf } from './scene.js';
+import { I } from './icons.js';
+import { store } from './store.js';
+import { installDraw } from './draw.js';
+import { installOps } from './ops.js';
+import { VERSION } from './version.js';
+
+export const $ = (s, r = document) => r.querySelector(s);
+export function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'cls') el.className = v; else if (k === 'html') el.innerHTML = v; else if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v); else el.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+}
+export const fmt = (x, d = 2) => { if (!isFinite(x)) return '-'; const s = (+x).toFixed(d); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; };
+export function evalExpr(s) {
+  s = String(s).replace(/,/g, '.').replace(/[×x]/g, '*').replace(/÷/g, '/').trim();
+  if (!/^[\d.+\-*/()\s]+$/.test(s)) return NaN;
+  try { const v = Function('"use strict";return (' + s + ')')(); return typeof v === 'number' ? v : NaN; } catch (e) { return NaN; }
+}
+
+const TOOLS = [
+  { sec: 'Sketch' },
+  { k: 'line', label: 'Line', key: 'l' }, { k: 'rect', label: 'Rectangle', key: 'r' }, { k: 'crect', label: 'Center Rect' },
+  { k: 'circle', label: 'Circle', key: 'c' }, { k: 'arc', label: 'Arc', key: 'a' }, { k: 'polygon', label: 'Polygon' }, { k: 'slot', label: 'Slot' }, { k: 'spline', label: 'Spline' },
+  { sec: 'Model' },
+  { k: 'extrude', label: 'Extrude', key: 'e', op: true }, { k: 'revolve', label: 'Revolve', op: true }, { k: 'fillet', label: 'Fillet', key: 'f', op: true }, { k: 'chamfer', label: 'Chamfer', op: true },
+  { k: 'shell', label: 'Shell', op: true },
+  { sec: 'Transform' },
+  { k: 'move', label: 'Move', key: 'm', op: true }, { k: 'mirror', label: 'Mirror', op: true }, { k: 'pattern', label: 'Pattern', op: true },
+  { k: 'union', label: 'Union', op: true }, { k: 'subtract', label: 'Subtract', op: true }, { k: 'intersect', label: 'Intersect', op: true },
+  { sec: 'Inspect' },
+  { k: 'measure', label: 'Measure' },
+];
+const SKETCH_TOOLS = ['line', 'rect', 'crect', 'circle', 'arc', 'polygon', 'slot', 'spline'];
+
+class App {
+  constructor() {
+    this.doc = null; this.sel = []; this.undoStack = []; this.redoStack = []; this.tool = null; this.op = null; this.draw = null;
+    this.regCache = new Map();
+  }
+  async start() {
+    await initKernel();
+    this.buildShell();
+    document.getElementById('splash')?.remove();
+    this.showHome();
+    this.checkUpdate();
+  }
+
+  // ======================= מעטפת =======================
+  buildShell() {
+    const app = $('#app');
+    app.innerHTML = '';
+    this.homeEl = h('div', { id: 'home' });
+    const vp = h('div', { id: 'vp' }, h('div', { id: 'overlay' }));
+    this.ws = h('div', { id: 'ws' }, vp,
+      h('div', { id: 'topbar' },
+        h('div', { cls: 'pill' }, h('button', { cls: 'ib', title: 'Projects', html: I.home, onclick: () => this.showHome() }), h('div', { id: 'docname', onclick: () => this.renameDoc() })),
+        h('div', { cls: 'pill' }, h('button', { cls: 'ib', id: 'bUndo', title: 'Undo', html: I.undo, onclick: () => this.undo() }), h('button', { cls: 'ib', id: 'bRedo', title: 'Redo', html: I.redo, onclick: () => this.redo() })),
+        h('div', { cls: 'pill' }, h('button', { cls: 'ib', title: 'Views', html: I.views, onclick: (e) => this.viewsMenu(e.currentTarget) }), h('button', { cls: 'ib', id: 'bItems', title: 'Items', html: I.items, onclick: () => this.toggleItems() }), h('button', { cls: 'ib', title: 'Export', html: I.export, onclick: (e) => this.exportMenu(e.currentTarget) }))),
+      h('div', { id: 'toolbar' }), h('div', { id: 'ctx' }), h('div', { id: 'oppanel' }), h('div', { id: 'hint' }), h('div', { id: 'info' }), h('div', { id: 'items' }), h('div', { id: 'toast' }));
+    app.append(this.homeEl, this.ws);
+    this.scene = new Scene3D(vp, $('#overlay'));
+    this.bindScene();
+    this.renderToolbar();
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+  }
+  renderToolbar() {
+    const tb = $('#toolbar'); tb.innerHTML = '';
+    for (const t of TOOLS) {
+      if (t.sec) { tb.append(h('div', { cls: 'tsec' }, t.sec)); continue; }
+      const on = this.tool === t.k || (this.op && this.op.name === t.k) || (!this.tool && !this.op && false);
+      tb.append(h('button', { cls: 'tool' + (on ? ' on' : ''), title: t.label + (t.key ? ` (${t.key.toUpperCase()})` : ''), onclick: () => this.pickTool(t.k) }, h('span', { cls: 'ti', html: I[t.k] }), h('span', { cls: 'tl' }, t.label)));
+    }
+  }
+  pickTool(k) {
+    const t = TOOLS.find((x) => x.k === k);
+    if (t.op) { this.endDraw(); this.tool = null; this.startOp(k); }
+    else {
+      if (this.op) this.cancelOp();
+      this.endDraw();
+      this.tool = this.tool === k ? null : k;
+      if (k === 'measure') this.measure = { picks: [] };
+      this.setHint(this.toolHint());
+    }
+    this.refreshUI();
+  }
+  toolHint() {
+    const H = { line: 'Tap points or draw a line with the pencil. Tap the last point again to finish.', rect: 'Tap two corners, or drag.', crect: 'Tap the center, then a corner.', circle: 'Tap the center, then the radius.', arc: 'Tap the start, the end, then a point on the arc.', polygon: 'Tap the center, then a corner.', slot: 'Tap two centers, then the width.', spline: 'Tap points; tap the last point again to finish.', measure: 'Tap items to measure: vertices, edges, faces or bodies.' };
+    return H[this.tool] || '';
+  }
+  setHint(t) { const el = $('#hint'); el.textContent = t || ''; el.classList.toggle('on', !!t); }
+  toast(t, ms = 2600) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(this._tt); this._tt = setTimeout(() => el.classList.remove('on'), ms); }
+
+  // ======================= פרויקטים =======================
+  async listProjects() { return (await store.get('list')) || []; }
+  async showHome() {
+    if (this.doc) { await this.saveNow(true); }
+    this.cancelOp(); this.endDraw(); this.doc = null;
+    this.ws.style.display = 'none'; this.homeEl.style.display = '';
+    const list = (await this.listProjects()).sort((a, b) => b.updated - a.updated);
+    const el = this.homeEl; el.innerHTML = '';
+    const grid = h('div', { cls: 'pgrid' },
+      h('button', { cls: 'pcard new', onclick: () => this.newProject() }, h('div', { cls: 'pthumb', html: I.plus }), h('div', { cls: 'pname' }, 'New design')),
+      ...list.map((p) => h('div', { cls: 'pcard', onclick: () => this.openProject(p.id) },
+        h('div', { cls: 'pthumb' }, p.thumb ? h('img', { src: p.thumb }) : h('span', { html: I.body })),
+        h('div', { cls: 'pmeta' }, h('div', { cls: 'pname' }, p.name), h('div', { cls: 'pdate' }, new Date(p.updated).toLocaleString())),
+        h('button', { cls: 'pmore', html: I.more, onclick: (e) => { e.stopPropagation(); this.projectMenu(p, e.currentTarget); } }))));
+    el.append(
+      h('header', {}, h('div', { cls: 'brand' }, h('span', { cls: 'logo', html: I.logo }), h('b', {}, 'Forma')),
+        h('div', { cls: 'hact' }, h('button', { cls: 'btn ghost', onclick: () => this.importProjectFile() }, h('span', { html: I.import }), 'Import'))),
+      h('h1', {}, 'Your designs'), grid, h('footer', {}, `Forma v${VERSION}`));
+  }
+  projectMenu(p, anchor) {
+    this.menu(anchor, [
+      { label: 'Rename', fn: async () => { const n = prompt('Name', p.name); if (!n) return; const doc = await store.get('p:' + p.id); doc.name = n; await store.set('p:' + p.id, doc); const L = await this.listProjects(); L.find((x) => x.id === p.id).name = n; await store.set('list', L); this.showHome(); } },
+      { label: 'Duplicate', fn: async () => { const doc = await store.get('p:' + p.id); const id = 'd' + Date.now().toString(36); doc.id = id; doc.name = p.name + ' copy'; await store.set('p:' + id, doc); const L = await this.listProjects(); L.push({ ...p, id, name: doc.name, updated: Date.now() }); await store.set('list', L); this.showHome(); } },
+      { label: 'Delete', danger: true, fn: async () => { if (!confirm(`Delete "${p.name}"?`)) return; await store.del('p:' + p.id); await store.set('list', (await this.listProjects()).filter((x) => x.id !== p.id)); this.showHome(); } },
+    ]);
+  }
+  async newProject() {
+    const list = await this.listProjects();
+    let n = 1; while (list.some((p) => p.name === 'Design ' + n)) n++;
+    this.openDoc({ id: 'd' + Date.now().toString(36), name: 'Design ' + n, bodies: [], sketches: [], nid: 1 }, true);
+  }
+  async openProject(id) {
+    const raw = await store.get('p:' + id); if (!raw) return;
+    try { this.openDoc(this.fromJSON(raw), false); } catch (e) { console.error(e); this.toast('Could not open this design'); }
+  }
+  openDoc(doc, fresh) {
+    this.doc = doc; this.sel = []; this.undoStack = []; this.redoStack = []; this.tool = null; this.op = null; this.draw = null; this.regCache.clear();
+    this.homeEl.style.display = 'none'; this.ws.style.display = '';
+    this.scene.resize();
+    this.refreshAll();
+    const box = this.modelBox();
+    if (box.isEmpty()) { this.scene.yaw = -Math.PI / 4 - 0.25; this.scene.pitch = 0.55; this.scene.target.set(0, 0, 0); this.scene.viewH = 260; this.scene.updateCamera(); }
+    else { this.scene.fit(box); }
+    if (fresh) this.saveNow();
+    if (!localStorage.getItem('forma.tips')) { this.toast('Draw with the Pencil · one finger orbits · two fingers pan & zoom · two-finger tap = undo', 6000); try { localStorage.setItem('forma.tips', '1'); } catch (e) { /* */ } }
+  }
+  toJSON() {
+    const d = this.doc;
+    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mesh: packBody(b.mf) })) };
+  }
+  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mf: unpackBody(b.mesh) })) }; }
+  scheduleSave() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 900); }
+  async saveNow(thumb) {
+    clearTimeout(this._sv); if (!this.doc) return;
+    const j = this.toJSON(); await store.set('p:' + j.id, j);
+    const list = await this.listProjects(); let e = list.find((p) => p.id === j.id);
+    if (!e) { e = { id: j.id }; list.push(e); }
+    e.name = j.name; e.updated = Date.now();
+    if (thumb || !e.thumb) { try { e.thumb = this.scene.thumbnail(); } catch (er) { /* */ } }
+    await store.set('list', list);
+  }
+  renameDoc() { const n = prompt('Design name', this.doc.name); if (n) { this.doc.name = n; this.refreshUI(); this.scheduleSave(); } }
+  newId(p) { return p + (this.doc.nid++); }
+
+  // ======================= ביטול/חזרה =======================
+  snapshot() { return { bodies: this.doc.bodies.map((b) => ({ ...b })), sketches: JSON.stringify(this.doc.sketches), nid: this.doc.nid }; }
+  restore(s) { this.doc.bodies = s.bodies.map((b) => ({ ...b })); this.doc.sketches = JSON.parse(s.sketches); this.doc.nid = Math.max(this.doc.nid, s.nid); }
+  pushUndo() { this.undoStack.push(this.snapshot()); if (this.undoStack.length > 60) this.undoStack.shift(); this.redoStack = []; }
+  changed() { this.refreshAll(); this.scheduleSave(); }
+  undo() {
+    if (this.draw) { this.endDraw(); return; }
+    if (this.op) { this.cancelOp(); return; }
+    const s = this.undoStack.pop(); if (!s) return; this.redoStack.push(this.snapshot()); this.restore(s); this.sel = []; this.changed(); this.toast('Undo', 900);
+  }
+  redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push(this.snapshot()); this.restore(s); this.sel = []; this.changed(); this.toast('Redo', 900); }
+
+  // ======================= תצוגה =======================
+  regionsOf(sk) {
+    const sig = JSON.stringify(sk.curves);
+    const c = this.regCache.get(sk.id);
+    if (c && c.sig === sig) return c.regs;
+    let regs = []; try { regs = sketchRegions(sk); } catch (e) { console.warn(e); }
+    this.regCache.set(sk.id, { sig, regs }); return regs;
+  }
+  selKeys() {
+    const s = new Set();
+    for (const it of this.sel) { if (it.kind === 'region') s.add('r:' + it.skId + ':' + it.key); if (it.kind === 'curve') s.add('c:' + it.skId + ':' + it.cid); }
+    return s;
+  }
+  refreshAll() {
+    if (!this.doc) return;
+    this.validateSel();
+    this.scene.setBodies(this.previewBodies || this.doc.bodies);
+    this.refreshSketches();
+    this.refreshUI();
+  }
+  refreshSketches() { this.scene.setSketches(this.doc.sketches, (sk) => this.regionsOf(sk), this.selKeys()); this.refreshHL(); }
+  validateSel() {
+    this.sel = this.sel.filter((it) => {
+      if (it.bodyId) return this.doc.bodies.some((b) => b.id === it.bodyId && !b.hidden);
+      const sk = this.doc.sketches.find((s) => s.id === it.skId); if (!sk || sk.hidden) return false;
+      if (it.kind === 'region') return this.regionsOf(sk).some((r) => r.key === it.key);
+      if (it.kind === 'curve') return sk.curves.some((c) => c.id === it.cid);
+      return true;
+    });
+  }
+  refreshHL() {
+    const hl = [];
+    for (const it of this.sel) {
+      if (it.kind === 'face') hl.push({ kind: 'face', bodyId: it.bodyId, face: it.face });
+      if (it.kind === 'edge') hl.push({ kind: 'edge', pts: it.pts });
+      if (it.kind === 'body') hl.push({ kind: 'body', bodyId: it.bodyId });
+    }
+    if (this.hov) hl.push(this.hov);
+    this.scene.setHighlight(hl);
+  }
+  refreshUI() {
+    if (!this.doc) return;
+    $('#docname').textContent = this.doc.name;
+    $('#bUndo').disabled = !this.undoStack.length && !this.op && !this.draw; $('#bRedo').disabled = !this.redoStack.length;
+    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims();
+    if (this.itemsOpen) this.renderItems();
+    if (this.op) this.renderOp();
+  }
+  modelBox() {
+    const b = new THREE.Box3();
+    for (const bd of this.doc.bodies) if (!bd.hidden) { const bb = bd.mf.boundingBox(); b.expandByPoint(new THREE.Vector3(...bb.min)); b.expandByPoint(new THREE.Vector3(...bb.max)); }
+    for (const sk of this.doc.sketches) if (!sk.hidden) for (const c of sk.curves) for (const p of curvePts(c)) b.expandByPoint(new THREE.Vector3(...toWorld(sk.frame, p[0], p[1])));
+    return b;
+  }
+  modelSize() { const b = this.modelBox(); return b.isEmpty() ? 100 : Math.max(10, b.getSize(new THREE.Vector3()).length()); }
+
+  // ======================= בחירה =======================
+  pickAt(sx, sy, kinds = ['curve', 'edge', 'region', 'face']) {
+    const S = this.scene; const tol = 12;
+    const hit = S.pickBody(sx, sy);
+    if (kinds.includes('curve')) { const c = S.pickCurve(sx, sy, tol); if (c && (!hit || S.depth(toWorld(c.sk.frame, ...nearestOnCurve(c.curve))) <= hit.depth + S.wpp * 6)) return { kind: 'curve', skId: c.sk.id, cid: c.curve.id }; }
+    if (kinds.includes('edge') && hit) { const e = S.pickEdge(sx, sy, tol, hit); if (e) return this.edgeItem(e); }
+    if (kinds.includes('edge') && !hit) { const e = S.pickEdge(sx, sy, tol, null); if (e) return this.edgeItem(e); }
+    if (kinds.includes('region')) { const r = S.pickRegion(sx, sy); if (r && (!hit || r.depth <= hit.depth + S.wpp * 3)) return { kind: 'region', skId: r.sk.id, key: r.region.key }; }
+    if (hit && kinds.includes('face')) return { kind: 'face', bodyId: hit.bodyId, face: hit.face, point: hit.point, normal: hit.info.normal, planar: hit.info.planar };
+    if (hit && kinds.includes('body')) return { kind: 'body', bodyId: hit.bodyId };
+    return null;
+  }
+  edgeItem(e) {
+    const edge = edgeFromSegments(e.segs, e.seg);
+    return { kind: 'edge', bodyId: e.bodyId, edge, pts: edgePts(edge), point: e.point };
+  }
+  itemKey(it) { return it.kind + ':' + (it.bodyId || it.skId) + ':' + (it.key || it.cid || (it.face !== undefined ? it.face : '') || (it.edge ? JSON.stringify(it.edge).slice(0, 80) : '')); }
+  tapSelect(ev) {
+    const it = this.pickAt(ev.sx, ev.sy);
+    if (!it) { this.sel = []; this.softSel = false; }
+    else {
+      if (this.softSel) { this.sel = []; this.softSel = false; }
+      const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
+      if (i >= 0) {
+        // הקשה שנייה על פאה בחורה = בחירת כל הגוף
+        if (it.kind === 'face') { this.sel.splice(i, 1, { kind: 'body', bodyId: it.bodyId }); }
+        else this.sel.splice(i, 1);
+      } else {
+        if (it.kind === 'face' && this.sel.some((s) => s.kind === 'body' && s.bodyId === it.bodyId)) this.sel = this.sel.filter((s) => !(s.kind === 'body' && s.bodyId === it.bodyId));
+        this.sel.push(it);
+      }
+    }
+    this.refreshSketches(); this.refreshUI();
+  }
+  hover(ev) {
+    if (this.draw || (this.op && this.op.noHover)) return;
+    const kinds = this.op ? this.op.pickKinds || [] : this.tool === 'measure' ? ['curve', 'edge', 'face'] : this.tool ? [] : ['curve', 'edge', 'region', 'face'];
+    let hv = null;
+    if (kinds.length) {
+      const it = this.pickAt(ev.sx, ev.sy, kinds);
+      if (it) {
+        if (it.kind === 'face') hv = { kind: 'hoverFace', bodyId: it.bodyId, face: it.face };
+        else if (it.kind === 'edge') hv = { kind: 'hoverEdge', pts: it.pts };
+        else if (it.kind === 'curve') { const sk = this.sk(it.skId); const c = sk.curves.find((x) => x.id === it.cid); const P = curvePts(c); const pts = []; for (let i = 0; i + 1 < P.length; i++) pts.push(...toWorld(sk.frame, ...P[i]), ...toWorld(sk.frame, ...P[i + 1])); hv = { kind: 'hoverCurve', pts }; }
+        else if (it.kind === 'region') { const sk = this.sk(it.skId); const r = this.regionsOf(sk).find((x) => x.key === it.key); if (r) hv = { kind: 'hoverRegion', loops: r.loops, frame: sk.frame }; }
+      }
+    }
+    const k = hv ? JSON.stringify(hv).length + (hv.face ?? '') + (hv.bodyId || '') : '';
+    if (k === this._hk) return; this._hk = k; this.hov = hv; this.refreshHL();
+  }
+  sk(id) { return this.doc.sketches.find((s) => s.id === id); }
+  body(id) { return this.doc.bodies.find((b) => b.id === id); }
+
+  // ======================= תפריט הקשר (הצעות כלים) =======================
+  renderCtx() {
+    const el = $('#ctx'); el.innerHTML = '';
+    if (this.op || this.draw || !this.sel.length) { el.classList.remove('on'); return; }
+    const kinds = new Set(this.sel.map((s) => s.kind));
+    const items = [];
+    const B = (icon, label, fn, cls) => items.push(h('button', { cls: 'cbtn ' + (cls || ''), onclick: fn }, h('span', { html: I[icon] }), label));
+    const only = (k) => kinds.size === 1 && kinds.has(k);
+    if (only('region') || (kinds.has('region') && !kinds.has('edge') && !kinds.has('body')) || (only('face') && this.sel.every((s) => s.planar))) {
+      B('extrude', 'Extrude', () => this.startOp('extrude'), 'primary');
+      if (only('region')) B('revolve', 'Revolve', () => this.startOp('revolve'));
+    }
+    if (only('face') && this.sel.length === 1 && this.sel[0].planar) B('look', 'Look at', () => this.lookAtSel());
+    if (only('face')) B('shell', 'Shell', () => this.startOp('shell'));
+    if (only('edge')) { B('fillet', 'Fillet', () => this.startOp('fillet'), 'primary'); B('chamfer', 'Chamfer', () => this.startOp('chamfer')); }
+    if (only('body') || only('face')) {
+      B('move', 'Move', () => this.startOp('move'), only('body') ? 'primary' : '');
+      B('mirror', 'Mirror', () => this.startOp('mirror')); B('pattern', 'Pattern', () => this.startOp('pattern'));
+    }
+    if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
+    if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
+    if (only('curve')) { B('construction', 'Construction', () => this.toggleConstruction()); if (this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel()); }
+    if (only('region')) B('look', 'Look at', () => this.lookAtSel());
+    B('trash', 'Delete', () => this.deleteSel(), 'danger');
+    el.append(...items); el.classList.add('on');
+  }
+  renderInfo() {
+    const el = $('#info'); const parts = [];
+    if (this.sel.length) {
+      const n = this.sel.length; const k = this.sel[0].kind;
+      const name = { region: 'region', curve: 'curve', face: 'face', edge: 'edge', body: 'body' }[k];
+      parts.push(`${n} ${name}${n > 1 ? 's' : ''}`);
+      if (n === 1) {
+        const it = this.sel[0];
+        if (it.kind === 'region') { const r = this.regionsOf(this.sk(it.skId)).find((x) => x.key === it.key); if (r) parts.push(`Area ${fmt(r.area)} mm²`); }
+        if (it.kind === 'edge') parts.push(it.edge.kind === 'line' ? `Length ${fmt(v3.len(v3.sub(it.edge.b, it.edge.a)))} mm` : `${it.edge.sweep >= Math.PI * 2 - 1e-6 ? 'Ø' + fmt(it.edge.r * 2) : 'R' + fmt(it.edge.r)} mm`);
+        if (it.kind === 'face') { const a = this.faceArea(it); parts.push(`Area ${fmt(a)} mm²`); }
+        if (it.kind === 'body') { const b = this.body(it.bodyId); parts.push(`Volume ${fmt(b.mf.volume() / 1000, 3)} cm³`); }
+      }
+    }
+    if (this.measure && this.measure.text) parts.push(this.measure.text);
+    el.innerHTML = parts.map((p) => `<span>${p}</span>`).join('');
+    el.classList.toggle('on', parts.length > 0);
+  }
+  faceArea(it) {
+    const bv = this.scene.bodyViews.get(it.bodyId); if (!bv) return 0;
+    let a = 0; for (const t of bv.info.faces[it.face].tris) a += bv.info.triA[t]; return a;
+  }
+  lookAtSel() {
+    const it = this.sel[0]; if (!it) return;
+    if (it.kind === 'face') { const bv = this.scene.bodyViews.get(it.bodyId); const fr = frameFor(it.normal, it.point); const pts = []; for (const t of bv.info.faces[it.face].tris) for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; pts.push([bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2]]); } this.scene.lookAtFrame(fr, pts); }
+    else if (it.skId) { const sk = this.sk(it.skId); const pts = []; for (const c of sk.curves) for (const p of curvePts(c)) pts.push(toWorld(sk.frame, p[0], p[1])); this.scene.lookAtFrame(sk.frame, pts); }
+  }
+  deleteSel() {
+    if (!this.sel.length) return;
+    this.pushUndo();
+    const bodies = new Set(this.sel.filter((s) => s.kind === 'body' || s.kind === 'face').map((s) => s.bodyId));
+    this.doc.bodies = this.doc.bodies.filter((b) => !bodies.has(b.id));
+    for (const it of this.sel) {
+      const sk = it.skId && this.sk(it.skId); if (!sk) continue;
+      if (it.kind === 'curve') sk.curves = sk.curves.filter((c) => c.id !== it.cid);
+      if (it.kind === 'region') {
+        // מחיקת אזור = מחיקת העקומות שתוחמות אותו בלבד
+        const r = this.regionsOf(sk).find((x) => x.key === it.key);
+        if (r) sk.curves = sk.curves.filter((c) => !curveOnLoops(c, r.loops));
+      }
+    }
+    this.doc.sketches = this.doc.sketches.filter((s) => s.curves.length);
+    this.sel = []; this.changed();
+  }
+  hideSel() { this.pushUndo(); for (const it of this.sel) { const b = this.body(it.bodyId); if (b) b.hidden = true; } this.sel = []; this.changed(); this.toast('Hidden — show it again from Items'); }
+  duplicateBodies() {
+    this.pushUndo();
+    for (const it of this.sel) { const b = this.body(it.bodyId); if (!b) continue; this.doc.bodies.push({ id: this.newId('b'), name: b.name + ' copy', mf: b.mf.translate([0, 0, 0]), color: b.color }); }
+    this.changed(); this.toast('Duplicated in place — use Move to place it');
+  }
+  toggleConstruction() {
+    this.pushUndo();
+    for (const it of this.sel) { const c = this.sk(it.skId)?.curves.find((x) => x.id === it.cid); if (c) c.cons = !c.cons; }
+    this.changed();
+  }
+  nextBodyName() { let n = 1; while (this.doc.bodies.some((b) => b.name === 'Body ' + n)) n++; return 'Body ' + n; }
+
+  // ======================= רשימת פריטים =======================
+  toggleItems() { this.itemsOpen = !this.itemsOpen; $('#items').classList.toggle('on', this.itemsOpen); $('#bItems').classList.toggle('on', this.itemsOpen); if (this.itemsOpen) this.renderItems(); }
+  renderItems() {
+    const el = $('#items'); el.innerHTML = '';
+    const row = (icon, name, hidden, sel, onTap, onEye, onDel) => h('div', { cls: 'irow' + (sel ? ' sel' : '') + (hidden ? ' hid' : ''), onclick: onTap },
+      h('span', { cls: 'iic', html: I[icon] }), h('span', { cls: 'inm' }, name),
+      h('button', { cls: 'ib sm', html: hidden ? I.eyeOff : I.eye, onclick: (e) => { e.stopPropagation(); onEye(); } }),
+      h('button', { cls: 'ib sm', html: I.trash, onclick: (e) => { e.stopPropagation(); onDel(); } }));
+    el.append(h('div', { cls: 'ihead' }, 'Bodies', h('span', {}, String(this.doc.bodies.length))));
+    for (const b of this.doc.bodies) el.append(row('body', b.name, b.hidden, this.sel.some((s) => s.kind === 'body' && s.bodyId === b.id),
+      () => { if (b.hidden) return; this.sel = [{ kind: 'body', bodyId: b.id }]; this.refreshAll(); },
+      () => { this.pushUndo(); b.hidden = !b.hidden; this.changed(); },
+      () => { this.pushUndo(); this.doc.bodies = this.doc.bodies.filter((x) => x !== b); this.changed(); }));
+    el.append(h('div', { cls: 'ihead' }, 'Sketches', h('span', {}, String(this.doc.sketches.length))));
+    for (const s of this.doc.sketches) el.append(row('sketch', s.name, s.hidden, false,
+      () => { if (s.hidden) { s.hidden = false; this.changed(); } this.sel = []; this.lookAtSketch(s); },
+      () => { this.pushUndo(); s.hidden = !s.hidden; this.changed(); },
+      () => { this.pushUndo(); this.doc.sketches = this.doc.sketches.filter((x) => x !== s); this.changed(); }));
+    el.append(h('div', { cls: 'ihead' }, 'Display'),
+      h('label', { cls: 'irow chk' }, h('input', { type: 'checkbox', checked: this.scene.gridOn ? 'checked' : null, onchange: (e) => { this.scene.gridOn = e.target.checked; this.scene._gridKey = null; this.scene._gridDirty = true; this.scene.render(); } }), 'Grid'));
+  }
+  lookAtSketch(s) { const pts = []; for (const c of s.curves) for (const p of curvePts(c)) pts.push(toWorld(s.frame, p[0], p[1])); this.scene.lookAtFrame(s.frame, pts); }
+
+  // ======================= תפריטים =======================
+  menu(anchor, items) {
+    this.closeMenu();
+    const r = anchor.getBoundingClientRect();
+    const m = h('div', { cls: 'menu' }, ...items.map((it) => it.sep ? h('div', { cls: 'msep' }) : h('button', { cls: it.danger ? 'danger' : '', onclick: () => { this.closeMenu(); it.fn(); } }, it.icon ? h('span', { html: I[it.icon] }) : null, it.label)));
+    document.body.append(m);
+    const mw = m.offsetWidth; let x = Math.min(window.innerWidth - mw - 8, Math.max(8, r.right - mw)); if (r.left < 120) x = r.left;
+    m.style.left = x + 'px'; m.style.top = r.bottom + 6 + 'px';
+    this._menu = m;
+    setTimeout(() => { this._mclose = (e) => { if (!m.contains(e.target)) this.closeMenu(); }; document.addEventListener('pointerdown', this._mclose, true); }, 0);
+  }
+  closeMenu() { if (this._menu) { this._menu.remove(); this._menu = null; document.removeEventListener('pointerdown', this._mclose, true); } }
+  viewsMenu(anchor) {
+    const box = () => { const b = this.modelBox(); return b.isEmpty() ? null : b; };
+    this.menu(anchor, [
+      { icon: 'fit', label: 'Fit all', fn: () => this.scene.fit(this.modelBox()) },
+      { icon: 'views', label: 'Home view', fn: () => this.scene.setView('home', box()) },
+      { sep: 1 },
+      ...['top', 'front', 'right', 'back', 'left', 'bottom'].map((v) => ({ label: v[0].toUpperCase() + v.slice(1), fn: () => this.scene.setView(v, box()) })),
+      { sep: 1 },
+      { icon: 'look', label: 'Look at selection', fn: () => this.lookAtSel() },
+    ]);
+  }
+  exportMenu(anchor) {
+    this.menu(anchor, [
+      { icon: 'export', label: 'Export STL (3D print)', fn: () => this.exportSTL() },
+      { icon: 'export', label: 'Export design file (.forma)', fn: () => this.download(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
+      { sep: 1 },
+      { icon: 'import', label: 'Import STL as body', fn: () => this.importSTL() },
+    ]);
+  }
+  download(blob, name) {
+    const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  exportSTL() {
+    const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
+    const list = this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));
+    if (!list.length) { this.toast('Nothing to export'); return; }
+    this.download(toSTL(list.map((b) => b.mf)), this.doc.name + '.stl');
+  }
+  pickFile(accept) { return new Promise((res) => { const i = h('input', { type: 'file', accept, style: { display: 'none' }, onchange: () => { res(i.files[0] || null); i.remove(); } }); document.body.append(i); i.click(); }); }
+  async importSTL() {
+    const f = await this.pickFile('.stl,model/stl'); if (!f) return;
+    try { const mf = meshFromTriangles(parseSTL(await f.arrayBuffer())); if (mf.isEmpty()) throw new Error('empty'); this.pushUndo(); this.doc.bodies.push({ id: this.newId('b'), name: f.name.replace(/\.[^.]+$/, ''), mf }); this.changed(); this.scene.fit(this.modelBox()); }
+    catch (e) { this.toast('This STL is not a closed solid'); }
+  }
+  async importProjectFile() {
+    const f = await this.pickFile('.forma,application/json'); if (!f) return;
+    try { const j = JSON.parse(await f.text()); j.id = 'd' + Date.now().toString(36); const doc = this.fromJSON(j); this.openDoc(doc, true); }
+    catch (e) { this.toast('Could not read this file'); }
+  }
+
+  // ======================= קלט =======================
+  bindScene() {
+    const S = this.scene; const H = S.handlers;
+    H.tap = (ev) => this.onTap(ev);
+    H.hover = (ev) => { if (this.draw) this.drawHover(ev); else if (this.op && this.op.hover) this.op.hover(ev); else this.hover(ev); };
+    H.leave = () => { this.hov = null; this._hk = ''; this.refreshHL(); };
+    H.penDown = (ev) => { };
+    H.penDragStart = (ev) => this.onDragStart(ev);
+    H.touchGrab = (ev) => this.gizmoGrab(ev);
+    H.penDrag = (ev) => { if (this.gzDrag) this.gizmoDrag(ev); else if (this.draw) this.drawMove(ev); };
+    H.penUp = (ev) => { if (this.gzDrag) { this.gzDrag = null; this.opChanged(); return; } if (this.draw) this.drawUp(ev); };
+    H.drawcancel = () => { this.gzDrag = null; if (this.draw && this.draw.dragMode) this.endDraw(); };
+    H.undo = () => this.undo(); H.redo = () => this.redo();
+    S.onRender = () => { if (this.op && this.op.gizmo) this.placeGizmoLabels(); };
+  }
+  onTap(ev) {
+    this.closeMenu();
+    if (this.op) { this.opTap(ev); return; }
+    if (this.tool === 'measure') { this.measureTap(ev); return; }
+    if (this.tool && SKETCH_TOOLS.includes(this.tool)) { this.drawTap(ev); return; }
+    this.tapSelect(ev);
+  }
+  onDragStart(ev) {
+    if (this.op) { return this.gizmoGrab(ev, true) ? true : false; }
+    if (this.tool === 'measure') return false;
+    const tool = this.tool && SKETCH_TOOLS.includes(this.tool) ? this.tool : 'line';
+    if (tool === 'spline' || tool === 'polygon' && this.draw) return false;
+    if (!this.draw) { if (!this.beginDraw(ev, tool, true)) return false; }
+    else this.draw.dragMode = true;
+    return true;
+  }
+  onKey(e) {
+    if (!this.doc || e.target.tagName === 'INPUT') return;
+    if (this.numpadOpen) return;
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); this.redo(); return; }
+    if (k === 'escape') { if (this.draw) this.endDraw(); else if (this.op) this.cancelOp(); else if (this.tool) { this.tool = null; this.setHint(''); } else { this.sel = []; this.refreshSketches(); } this.refreshUI(); return; }
+    if (k === 'enter' && this.op) { this.commitOp(); return; }
+    if ((k === 'delete' || k === 'backspace') && this.sel.length && !this.op) { this.deleteSel(); return; }
+    const t = TOOLS.find((x) => x.key === k); if (t && !e.ctrlKey && !e.metaKey) this.pickTool(t.k);
+  }
+
+  // ======================= מקלדת מספרים =======================
+  numpad(title, value, unit, onOk) {
+    this.closeNumpad();
+    let s = value === undefined || value === null ? '' : String(fmt(value, 4));
+    let fresh = true;
+    const disp = h('div', { cls: 'npv' });
+    const upd = () => { disp.innerHTML = `<span>${s || '0'}</span><small>${unit || ''}</small>`; };
+    const press = (k) => {
+      if (k === '⌫') { s = fresh ? '' : s.slice(0, -1); fresh = false; }
+      else if (k === 'C') { s = ''; fresh = false; }
+      else { if (fresh && /[\d.]/.test(k)) s = ''; s += k; fresh = false; }
+      upd();
+    };
+    const ok = () => { const v = evalExpr(s || '0'); if (!isFinite(v)) { disp.classList.add('bad'); setTimeout(() => disp.classList.remove('bad'), 400); return; } this.closeNumpad(); onOk(v); };
+    const keys = ['7', '8', '9', '÷', '4', '5', '6', '×', '1', '2', '3', '-', '0', '.', '⌫', '+'];
+    const el = h('div', { cls: 'numpad' }, h('div', { cls: 'nph' }, h('span', {}, title), h('button', { cls: 'ib sm', html: I.close, onclick: () => this.closeNumpad() })), disp,
+      h('div', { cls: 'npk' }, ...keys.map((k) => h('button', { cls: /[÷×+-]/.test(k) && k.length === 1 && k !== '.' ? 'op' : '', onclick: () => press(k === '÷' ? '/' : k === '×' ? '*' : k) }, k)),
+        h('button', { cls: 'clr', onclick: () => press('C') }, 'C'), h('button', { cls: 'ok', onclick: ok, html: I.check })));
+    upd();
+    document.body.append(el); this.numpadOpen = el;
+    this._npKey = (e) => { if (/^[\d.+\-*/]$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('⌫'); else if (e.key === 'Enter') ok(); else if (e.key === 'Escape') this.closeNumpad(); e.preventDefault(); };
+    window.addEventListener('keydown', this._npKey);
+  }
+  closeNumpad() { if (this.numpadOpen) { this.numpadOpen.remove(); this.numpadOpen = null; window.removeEventListener('keydown', this._npKey); } }
+
+  // ======================= עדכון גרסה =======================
+  async checkUpdate() {
+    try {
+      const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json();
+      if (j.v && j.v !== VERSION) {
+        const regs = await navigator.serviceWorker?.getRegistrations?.(); for (const g of regs || []) await g.update();
+        if (!sessionStorage.getItem('forma.reload.' + j.v)) { sessionStorage.setItem('forma.reload.' + j.v, '1'); location.reload(); }
+      }
+    } catch (e) { /* offline */ }
+  }
+}
+
+export function edgePts(e) {
+  if (e.kind === 'line') return [...e.a, ...e.b];
+  const w0 = v3.cross(e.ax, e.u0); const n = Math.max(12, Math.round(48 * e.sweep / Math.PI)); const out = [];
+  const P = (a) => v3.add(e.c, v3.add(v3.mul(e.u0, e.r * Math.cos(a)), v3.mul(w0, e.r * Math.sin(a))));
+  for (let i = 0; i < n; i++) out.push(...P((e.sweep * i) / n), ...P((e.sweep * (i + 1)) / n));
+  return out;
+}
+function nearestOnCurve(c) { if (c.t === 'line') return [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2]; if (c.t === 'circle') return [c.c[0] + c.r, c.c[1]]; if (c.t === 'arc') return arcEnds(c)[0]; return c.pts ? c.pts[0] : [0, 0]; }
+function curveOnLoops(c, loops) {
+  // עקומה שכל נקודותיה על גבול האזור
+  const P = curvePts(c); const near = (p) => loops.some((L) => L.some((q, i) => { const r = L[(i + 1) % L.length]; const dx = r[0] - q[0], dy = r[1] - q[1], l2 = dx * dx + dy * dy; let t = l2 ? ((p[0] - q[0]) * dx + (p[1] - q[1]) * dy) / l2 : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(p[0] - q[0] - t * dx, p[1] - q[1] - t * dy) < 1e-3; }));
+  const mids = []; for (let i = 0; i + 1 < P.length; i++) mids.push([(P[i][0] + P[i + 1][0]) / 2, (P[i][1] + P[i + 1][1]) / 2]);
+  return mids.every(near);
+}
+
+installDraw(App.prototype);
+installOps(App.prototype);
+export const app = new App();
+window.__app = app;
+app.start().catch((e) => { console.error(e); document.body.append(h('pre', { style: { padding: '20px', color: '#b00' } }, String(e.stack || e))); });

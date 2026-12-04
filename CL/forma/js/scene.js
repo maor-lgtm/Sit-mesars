@@ -1,0 +1,455 @@
+// Forma — תצוגה תלת-ממדית: מצלמה (Z למעלה), רשת, גופים, סקיצות, בחירה ומחוות מגע/עיפרון
+import * as THREE from 'three';
+import { LineSegments2 } from '../lib/addons/LineSegments2.js';
+import { LineSegmentsGeometry } from '../lib/addons/LineSegmentsGeometry.js';
+import { LineMaterial } from '../lib/addons/LineMaterial.js';
+import { RoomEnvironment } from '../lib/addons/RoomEnvironment.js';
+import { v3, analyzeFaces } from './geo.js';
+import { toWorld, curvePts, triangulateLoops, pointInLoops } from './kernel.js';
+
+export const C = {
+  accent: 0x3d6bff, accentHi: 0x6f92ff, body: '#d5d9e0', edge: 0x232a36, curve: 0x2b3b5c, curveCons: 0x8a94a8,
+  region: 0x8fb0ff, regionSel: 0x3d6bff, hover: 0xffa53d,
+};
+
+export class Scene3D {
+  constructor(el, overlay) {
+    this.el = el; this.overlay = overlay;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    el.appendChild(this.renderer.domElement);
+    this.canvas = this.renderer.domElement; this.canvas.className = 'gl';
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e6);
+    this.camera.up.set(0, 0, 1);
+    this.target = new THREE.Vector3(0, 0, 0);
+    this.viewH = 260; this.dist = 20000;
+    this.yaw = -Math.PI / 4 - 0.25; this.pitch = 0.55;
+    this.scene.add(this.camera);
+    try { const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; } catch (e) { /* */ }
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.95;
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7385, 0.35));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-0.5, 0.8, 1.2); this.camera.add(key);
+    const fill = new THREE.DirectionalLight(0xe3ecff, 0.35); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
+    this.groups = {};
+    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'draft', 'gizmo']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
+    this.lineMats = new Set(); this.labels = new Map(); this.handlers = {}; this.pointers = new Map();
+    this.bodyViews = new Map(); this.sketchViews = new Map();
+    this.needs = true; this.gridOn = true;
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(el);
+    this.bindInput();
+    const loop = () => { requestAnimationFrame(loop); this.tick(); };
+    loop();
+  }
+
+  // ---------- קווים ----------
+  lineMat(color, width = 1.6, opts = {}) {
+    const m = new LineMaterial({ color, linewidth: width, worldUnits: false, dashed: !!opts.dashed, dashSize: opts.dash || 5, gapSize: opts.gap || 4, transparent: !!opts.transparent || opts.opacity !== undefined, opacity: opts.opacity ?? 1, depthTest: opts.depthTest ?? true });
+    if (opts.dashed) m.defines.USE_DASH = '';
+    m.toneMapped = false; m.resolution.set(this.w || 1, this.h || 1);
+    this.lineMats.add(m); return m;
+  }
+  segs(positions, color, width, opts = {}) {
+    const g = new LineSegmentsGeometry(); g.setPositions(positions);
+    const l = new LineSegments2(g, this.lineMat(color, width, opts));
+    if (opts.dashed) l.computeLineDistances();
+    if (opts.order) l.renderOrder = opts.order;
+    return l;
+  }
+  disposeObj(o) { o.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) { this.lineMats.delete(x.material); x.material.dispose(); } }); }
+  clear(name) { const g = this.groups[name]; for (const ch of [...g.children]) { g.remove(ch); this.disposeObj(ch); } this.needs = true; }
+
+  resize() {
+    const r = this.el.getBoundingClientRect();
+    this.w = Math.max(1, r.width); this.h = Math.max(1, r.height);
+    this.renderer.setSize(this.w, this.h, false);
+    this.canvas.style.width = this.w + 'px'; this.canvas.style.height = this.h + 'px';
+    for (const m of this.lineMats) m.resolution.set(this.w, this.h);
+    this.updateCamera();
+  }
+  get wpp() { return this.viewH / this.h; }
+  viewDir() { const cp = Math.cos(this.pitch); return new THREE.Vector3(cp * Math.cos(this.yaw), cp * Math.sin(this.yaw), Math.sin(this.pitch)); } // מהמטרה אל המצלמה
+  updateCamera() {
+    const a = this.w / this.h, hh = this.viewH / 2;
+    Object.assign(this.camera, { left: -hh * a, right: hh * a, top: hh, bottom: -hh });
+    const d = this.viewDir();
+    this.camera.position.copy(this.target).addScaledVector(d, this.dist);
+    const up = Math.abs(Math.cos(this.pitch)) < 1e-4 ? new THREE.Vector3(-Math.cos(this.yaw) * Math.sign(this.pitch), -Math.sin(this.yaw) * Math.sign(this.pitch), 0) : new THREE.Vector3(0, 0, Math.cos(this.pitch) >= 0 ? 1 : -1);
+    this.camera.up.copy(up);
+    this.camera.lookAt(this.target);
+    this.camera.near = 1; this.camera.far = this.dist * 2 + 1e5;
+    this.camera.updateProjectionMatrix(); this.camera.updateMatrixWorld();
+    this.needs = true; this._gridDirty = true;
+  }
+  // ---------- מבטים ----------
+  animateTo(yaw, pitch, target, viewH, ms = 420) {
+    const y0 = this.yaw, p0 = this.pitch, t0 = this.target.clone(), h0 = this.viewH;
+    let dy = yaw - y0; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+    const t1 = target ? new THREE.Vector3(...target) : t0.clone(); const h1 = viewH || h0;
+    const st = performance.now();
+    this.anim = (now) => {
+      let k = Math.min(1, (now - st) / ms); k = 1 - Math.pow(1 - k, 3);
+      this.yaw = y0 + dy * k; this.pitch = p0 + (pitch - p0) * k; this.target.lerpVectors(t0, t1, k); this.viewH = h0 + (h1 - h0) * k;
+      this.updateCamera(); if (k >= 1) this.anim = null;
+    };
+  }
+  setView(name, box) {
+    const V = { home: [-Math.PI / 4 - 0.25, 0.55], top: [-Math.PI / 2, Math.PI / 2 - 1e-5], bottom: [-Math.PI / 2, -Math.PI / 2 + 1e-5], front: [-Math.PI / 2, 0], back: [Math.PI / 2, 0], right: [0, 0], left: [Math.PI, 0] }[name];
+    const fit = box ? this.fitParams(box, V[0], V[1]) : null;
+    this.animateTo(V[0], V[1], fit ? fit.c : null, fit ? fit.h : null);
+  }
+  lookAtFrame(frame, pts) {
+    const n = frame.n; const pitch = Math.asin(Math.max(-1, Math.min(1, n[2]))) * 0.9999; const yaw = Math.abs(Math.cos(pitch)) > 1e-3 ? Math.atan2(n[1], n[0]) : this.yaw;
+    let c = null, h = null;
+    if (pts && pts.length) { const f = this.fitParams(boxOf(pts), yaw, pitch); c = f.c; h = f.h; }
+    this.animateTo(yaw, pitch, c, h);
+  }
+  fitParams(box, yaw, pitch) {
+    const save = [this.yaw, this.pitch]; this.yaw = yaw; this.pitch = pitch; this.updateCamera();
+    const c = box.getCenter(new THREE.Vector3());
+    const inv = this.camera.quaternion.clone().invert(); let w = 0, h = 0;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) { const q = new THREE.Vector3(x, y, z).sub(c).applyQuaternion(inv); w = Math.max(w, Math.abs(q.x)); h = Math.max(h, Math.abs(q.y)); }
+    [this.yaw, this.pitch] = save; this.updateCamera();
+    return { c: c.toArray(), h: Math.max(h * 2, (w * 2) / (this.w / this.h), 10) * 1.35 };
+  }
+  fit(box) { if (!box || box.isEmpty()) box = new THREE.Box3(new THREE.Vector3(-80, -80, 0), new THREE.Vector3(80, 80, 40)); const f = this.fitParams(box, this.yaw, this.pitch); this.animateTo(this.yaw, this.pitch, f.c, f.h); }
+  // ---------- ניווט ----------
+  orbit(dx, dy) {
+    const pivot = this.pivot;
+    const before = pivot ? this.project(pivot.toArray()) : null;
+    this.yaw -= dx * 0.008; this.pitch = Math.max(-Math.PI / 2 + 1e-4, Math.min(Math.PI / 2 - 1e-4, this.pitch + dy * 0.008));
+    this.updateCamera();
+    if (pivot) { const after = this.project(pivot.toArray()); this.pan(before[0] - after[0], before[1] - after[1]); }
+  }
+  pan(dx, dy) {
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    this.target.addScaledVector(right, -dx * this.wpp).addScaledVector(up, dy * this.wpp); // מזיז את התוכן בפיקסלים
+    this.updateCamera();
+  }
+  zoomAt(sx, sy, f) {
+    const b = this.onTargetPlane(sx, sy);
+    this.viewH = Math.min(5e5, Math.max(0.5, this.viewH * f)); this.updateCamera();
+    const a = this.onTargetPlane(sx, sy); this.target.add(b.sub(a)); this.updateCamera();
+  }
+  onTargetPlane(sx, sy) {
+    const p = new THREE.Vector3((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1, 0).unproject(this.camera);
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    return p.addScaledVector(dir, this.target.clone().sub(p).dot(dir));
+  }
+  ray(sx, sy) { const rc = new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1), this.camera); return rc; }
+  // נקודה על מישור (מקומי) + עומק
+  toPlane(frame, sx, sy) {
+    const r = this.ray(sx, sy).ray; const n = new THREE.Vector3(...frame.n), o = new THREE.Vector3(...frame.o);
+    const den = r.direction.dot(n); if (Math.abs(den) < 1e-7) return null;
+    const t = o.clone().sub(r.origin).dot(n) / den;
+    const p = r.origin.clone().addScaledVector(r.direction, t).sub(o);
+    return { x: p.dot(new THREE.Vector3(...frame.u)), y: p.dot(new THREE.Vector3(...frame.v)), t, grazing: Math.abs(den) < 0.08 };
+  }
+  project(p) { const v = new THREE.Vector3(p[0], p[1], p[2]).project(this.camera); return [((v.x + 1) / 2) * this.w, ((1 - v.y) / 2) * this.h, v.z]; }
+  depth(p) { return new THREE.Vector3(...p).sub(this.camera.position).dot(new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion)); }
+
+  // ---------- רשת קרקע ----------
+  buildGrid() {
+    this._gridDirty = false; this.clear('grid');
+    if (!this.gridOn) return;
+    const span = this.viewH * 2.2 + Math.abs(this.target.z) * 2;
+    let step = Math.pow(10, Math.floor(Math.log10(this.viewH / 12)));
+    if (this.viewH / step > 60) step *= 5; else if (this.viewH / step > 30) step *= 2;
+    const major = step * (String(step)[0] === '2' ? 5 : 10) / (String(step)[0] === '5' ? 2 : 1);
+    this.gridStep = step;
+    const cx = Math.round(this.target.x / major) * major, cy = Math.round(this.target.y / major) * major;
+    const n = Math.ceil(span / step);
+    const minor = [], maj = [];
+    for (let i = -n; i <= n; i++) {
+      const x = cx + i * step, y = cy + i * step; const isM = Math.abs(Math.round(x / major) * major - x) < step * 0.01; const isMy = Math.abs(Math.round(y / major) * major - y) < step * 0.01;
+      if (Math.abs(x) > step * 0.01) (isM ? maj : minor).push(x, cy - n * step, 0, x, cy + n * step, 0);
+      if (Math.abs(y) > step * 0.01) (isMy ? maj : minor).push(cx - n * step, y, 0, cx + n * step, y, 0);
+    }
+    const mk = (arr, col, op) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false })); };
+    this.groups.grid.add(mk(minor, 0x8b95a8, 0.18), mk(maj, 0x6b7588, 0.32));
+    const L = n * step;
+    this.groups.grid.add(mk([cx - L, 0, 0, cx + L, 0, 0], 0xe5484d, 0.7), mk([0, cy - L, 0, 0, cy + L, 0], 0x30a46c, 0.7));
+  }
+
+  // ---------- גופים ----------
+  setBodies(bodies) {
+    for (const [id, bv] of this.bodyViews) { this.groups.bodies.remove(bv.group); this.disposeObj(bv.group); }
+    this.bodyViews.clear();
+    for (const b of bodies) {
+      if (b.hidden) continue;
+      const bv = this.buildBody(b); this.bodyViews.set(b.id, bv); this.groups.bodies.add(bv.group);
+    }
+    this._silKey = null; this.needs = true;
+  }
+  buildBody(b) {
+    const mesh = b.mf.getMesh(); const np = mesh.numProp, vp = mesh.vertProperties, nv = vp.length / np;
+    const pos = new Float32Array(nv * 3); for (let i = 0; i < nv; i++) { pos[i * 3] = vp[i * np]; pos[i * 3 + 1] = vp[i * np + 1]; pos[i * 3 + 2] = vp[i * np + 2]; }
+    const tris = Uint32Array.from(mesh.triVerts);
+    const info = analyzeFaces(pos, tris);
+    const nt = tris.length / 3; const P = new Float32Array(nt * 9), N = new Float32Array(nt * 9); const vn = new Map();
+    for (let t = 0; t < nt; t++) { const f = info.triFace[t]; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; const key = vi * 100000 + f; let a = vn.get(key); if (!a) { a = [0, 0, 0]; vn.set(key, a); } const n = info.triN[t], w = info.triA[t]; a[0] += n[0] * w; a[1] += n[1] * w; a[2] += n[2] * w; } }
+    for (let t = 0; t < nt; t++) { const f = info.triFace[t]; const planar = info.faces[f].planar; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; P.set([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]], t * 9 + k * 3); N.set(planar ? info.triN[t] : v3.norm(vn.get(vi * 100000 + f)), t * 9 + k * 3); } }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.computeBoundingBox(); geo.computeBoundingSphere();
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.color || C.body), metalness: 0.15, roughness: 0.5, envMapIntensity: 0.55, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 });
+    const m = new THREE.Mesh(geo, mat); m.userData.bodyId = b.id;
+    const group = new THREE.Group(); group.add(m);
+    group.add(this.segs(info.edges, C.edge, 1.3, {}));
+    return { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id };
+  }
+  updateSilhouette() {
+    const q = this.camera.quaternion; const key = q.toArray().map((x) => x.toFixed(4)).join();
+    if (key === this._silKey) return; this._silKey = key;
+    const d = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    for (const bv of this.bodyViews.values()) {
+      if (bv.silh) { bv.group.remove(bv.silh); this.disposeObj(bv.silh); bv.silh = null; }
+      const se = bv.info.smoothE, Pp = bv.info.pos, N = bv.info.triN; const out = [];
+      for (let i = 0; i < se.length; i += 4) { const n1 = N[se[i + 2]], n2 = N[se[i + 3]]; const s1 = n1[0] * d.x + n1[1] * d.y + n1[2] * d.z, s2 = n2[0] * d.x + n2[1] * d.y + n2[2] * d.z; if ((s1 < 0) !== (s2 < 0)) { const a = se[i], b = se[i + 1]; out.push(Pp[a * 3], Pp[a * 3 + 1], Pp[a * 3 + 2], Pp[b * 3], Pp[b * 3 + 1], Pp[b * 3 + 2]); } }
+      if (out.length) { bv.silh = this.segs(out, C.edge, 1.3, {}); bv.group.add(bv.silh); }
+    }
+  }
+  // ---------- סקיצות ----------
+  setSketches(sketches, regionsOf, selKeys) {
+    this.clear('sketches'); this.sketchViews.clear();
+    for (const sk of sketches) {
+      if (sk.hidden) continue;
+      const f = sk.frame; const g = new THREE.Group();
+      const regs = regionsOf(sk);
+      const lift = v3.mul(f.n, 0);
+      for (const r of regs) {
+        const tri = triangulateLoops(r.loops); if (!tri.length) continue;
+        const flat = r.loops.flat(); const pos = new Float32Array(flat.length * 3);
+        flat.forEach((p, i) => pos.set(v3.add(toWorld(f, p[0], p[1]), lift), i * 3));
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(tri.flat());
+        const sel = selKeys.has('r:' + sk.id + ':' + r.key);
+        const mat = new THREE.MeshBasicMaterial({ color: sel ? C.regionSel : C.region, transparent: true, opacity: sel ? 0.55 : 0.22, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, toneMapped: false });
+        const m = new THREE.Mesh(geo, mat); m.renderOrder = 2; g.add(m);
+      }
+      const pts = [], cons = [], selp = [];
+      for (const c of sk.curves) {
+        const P = curvePts(c); const arr = selKeys.has('c:' + sk.id + ':' + c.id) ? selp : c.cons ? cons : pts;
+        for (let i = 0; i + 1 < P.length; i++) arr.push(...toWorld(f, ...P[i]), ...toWorld(f, ...P[i + 1]));
+      }
+      if (pts.length) g.add(this.segs(pts, C.curve, 2, { order: 3 }));
+      if (cons.length) g.add(this.segs(cons, C.curveCons, 1.4, { dashed: true, order: 3 }));
+      if (selp.length) g.add(this.segs(selp, C.accent, 3.6, { order: 4, depthTest: false }));
+      this.groups.sketches.add(g);
+      this.sketchViews.set(sk.id, { sk, regs, group: g });
+    }
+    this.needs = true;
+  }
+
+  // ---------- בחירה ----------
+  pickBody(sx, sy) {
+    const meshes = [...this.bodyViews.values()].map((b) => b.mesh);
+    const hit = this.ray(sx, sy).intersectObjects(meshes, false)[0];
+    if (!hit) return null;
+    const bv = this.bodyViews.get(hit.object.userData.bodyId); const fi = bv.info.triFace[hit.faceIndex];
+    return { bodyId: bv.id, face: fi, info: bv.info.faces[fi], point: hit.point.toArray(), depth: this.depth(hit.point.toArray()) };
+  }
+  pickEdge(sx, sy, tol = 12, hit) {
+    let best = null, bd = tol;
+    const dh = hit ? hit.depth : Infinity;
+    for (const bv of this.bodyViews.values()) {
+      const s = bv.edges;
+      for (let i = 0; i < s.length / 6; i++) {
+        const A = [s[i * 6], s[i * 6 + 1], s[i * 6 + 2]], B = [s[i * 6 + 3], s[i * 6 + 4], s[i * 6 + 5]];
+        const a = this.project(A), b = this.project(B);
+        const { d, t } = segDT(sx, sy, a, b);
+        if (d >= bd) continue;
+        const P = v3.add(A, v3.mul(v3.sub(B, A), t));
+        if (this.depth(P) > dh + this.wpp * 4) continue;
+        bd = d; best = { bodyId: bv.id, seg: i, point: P, segs: s, dist: d };
+      }
+    }
+    return best;
+  }
+  pickCurve(sx, sy, tol = 12) {
+    let best = null, bd = tol;
+    for (const { sk } of this.sketchViews.values()) {
+      for (const c of sk.curves) {
+        const P = curvePts(c).map((p) => this.project(toWorld(sk.frame, p[0], p[1])));
+        for (let i = 0; i + 1 < P.length; i++) { const { d } = segDT(sx, sy, P[i], P[i + 1]); if (d < bd) { bd = d; best = { sk, curve: c, dist: d }; } }
+      }
+    }
+    return best;
+  }
+  pickRegion(sx, sy) {
+    let best = null;
+    for (const { sk, regs } of this.sketchViews.values()) {
+      const q = this.toPlane(sk.frame, sx, sy); if (!q) continue;
+      for (const r of regs) if (pointInLoops([q.x, q.y], r.loops)) { const P = toWorld(sk.frame, q.x, q.y); const d = this.depth(P); if (!best || d < best.depth - 1e-6) best = { sk, region: r, depth: d, point: P }; }
+    }
+    return best;
+  }
+
+  // ---------- הדגשות ----------
+  setHighlight(items) {
+    this.clear('hl');
+    for (const it of items) {
+      if (it.kind === 'face' || it.kind === 'hoverFace') {
+        const bv = this.bodyViews.get(it.bodyId); if (!bv) continue;
+        const tri = bv.info.faces[it.face].tris; const pos = new Float32Array(tri.length * 9);
+        tri.forEach((t, j) => { for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; pos.set([bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2]], j * 9 + k * 3); } });
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const hov = it.kind === 'hoverFace';
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: hov ? C.hover : C.accent, transparent: true, opacity: hov ? 0.25 : 0.42, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, toneMapped: false }));
+        m.renderOrder = 5; this.groups.hl.add(m);
+      } else if (it.kind === 'edge' || it.kind === 'hoverEdge') {
+        this.groups.hl.add(this.segs(it.pts, it.kind === 'edge' ? C.accent : C.hover, 4, { order: 6 }));
+      } else if (it.kind === 'body' || it.kind === 'hoverBody') {
+        const bv = this.bodyViews.get(it.bodyId); if (!bv) continue;
+        this.groups.hl.add(this.segs(bv.edges, it.kind === 'body' ? C.accent : C.hover, 3, { order: 6 }));
+      } else if (it.kind === 'hoverCurve') {
+        this.groups.hl.add(this.segs(it.pts, C.hover, 3.4, { order: 6, depthTest: false }));
+      } else if (it.kind === 'hoverRegion') {
+        const tri = triangulateLoops(it.loops); if (!tri.length) continue;
+        const flat = it.loops.flat(); const pos = new Float32Array(flat.length * 3); flat.forEach((p, i) => pos.set(toWorld(it.frame, p[0], p[1]), i * 3));
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(tri.flat());
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: C.hover, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, toneMapped: false }));
+        m.renderOrder = 5; this.groups.hl.add(m);
+      }
+    }
+    this.needs = true;
+  }
+  setPreview(list) {
+    this.clear('preview');
+    for (const { mf, kind } of list) {
+      if (!mf || mf.isEmpty()) continue;
+      const bv = this.buildBody({ id: '_p', mf, color: kind === 'cut' ? '#ff7a7a' : kind === 'ghost' ? '#c7cfdd' : '#9db7ff', ghost: true });
+      bv.mesh.material.opacity = kind === 'result' ? 1 : 0.45; bv.mesh.material.transparent = kind !== 'result'; bv.mesh.material.depthWrite = kind === 'result';
+      if (kind === 'result') bv.mesh.material.color.set(C.body);
+      this.groups.preview.add(bv.group);
+    }
+    this.needs = true;
+  }
+  mesh(mf, color, opacity = 1) {
+    const bv = this.buildBody({ id: '_m', mf, color }); bv.mesh.material.transparent = opacity < 1; bv.mesh.material.opacity = opacity; return bv.group;
+  }
+
+  // ---------- תוויות ----------
+  label(key, html, world, cls = 'lbl', onEl) {
+    let el = this.labels.get(key);
+    if (!el) { el = document.createElement('div'); this.overlay.appendChild(el); this.labels.set(key, el); if (onEl) onEl(el); }
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+    if (el.className !== cls) el.className = cls;
+    el._world = world; el._alive = true; return el;
+  }
+  beginLabels(p) { for (const [k, el] of this.labels) if (k.startsWith(p)) el._alive = false; }
+  endLabels(p) { for (const [k, el] of [...this.labels]) if (k.startsWith(p) && !el._alive) { el.remove(); this.labels.delete(k); } this.needs = true; }
+  updateLabels() { for (const [, el] of this.labels) { if (!el._world) continue; const [x, y, z] = this.project(el._world); el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; el.style.visibility = z > 1 || z < -1 ? 'hidden' : ''; } }
+
+  tick() {
+    if (this.anim) this.anim(performance.now());
+    if (!this.needs) return; this.needs = false;
+    if (this._gridDirty) { const s = this._gridKey; const k = Math.round(Math.log2(this.viewH) * 2) + '|' + Math.round(this.target.x / (this.viewH / 4)) + '|' + Math.round(this.target.y / (this.viewH / 4)); if (k !== s || !this.groups.grid.children.length) { this._gridKey = k; this.buildGrid(); } this._gridDirty = false; }
+    this.updateSilhouette();
+    this.renderer.render(this.scene, this.camera);
+    this.updateLabels();
+    if (this.onRender) this.onRender();
+  }
+  render() { this.needs = true; }
+  thumbnail(w = 360, h = 240) {
+    const grid = this.groups.grid.visible; this.groups.grid.visible = false;
+    for (const g of ['sketches', 'hl', 'draft', 'gizmo', 'preview']) this.groups[g].visible = false;
+    this.renderer.render(this.scene, this.camera);
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d');
+    const src = this.canvas; const s = Math.max(w / src.width, h / src.height);
+    ctx.drawImage(src, (w - src.width * s) / 2, (h - src.height * s) / 2, src.width * s, src.height * s);
+    this.groups.grid.visible = grid; for (const g of ['sketches', 'hl', 'draft', 'gizmo', 'preview']) this.groups[g].visible = true; this.needs = true;
+    return c.toDataURL('image/png');
+  }
+
+  // ---------- קלט ----------
+  bindInput() {
+    const c = this.canvas;
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => this.onDown(e));
+    c.addEventListener('pointermove', (e) => this.onMove(e));
+    c.addEventListener('pointerup', (e) => this.onUp(e));
+    c.addEventListener('pointercancel', (e) => this.onUp(e, true));
+    c.addEventListener('pointerleave', (e) => { if (!this.pointers.size) this.emit('leave', this.evt(e)); });
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault(); const r = c.getBoundingClientRect();
+      if (e.ctrlKey) this.zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(e.deltaY * 0.01));
+      else if (e.shiftKey) this.pan(-e.deltaX || -e.deltaY, 0);
+      else this.zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(e.deltaY * 0.0018));
+    }, { passive: false });
+    c.addEventListener('gesturestart', (e) => e.preventDefault());
+  }
+  evt(e) { const r = this.canvas.getBoundingClientRect(); return { sx: e.clientX - r.left, sy: e.clientY - r.top, type: e.pointerType, shift: e.shiftKey, button: e.button }; }
+  emit(n, ev) { const h = this.handlers[n]; return h ? h(ev) : undefined; }
+  setPivot(sx, sy) {
+    const hit = this.pickBody(sx, sy);
+    if (hit) { this.pivot = new THREE.Vector3(...hit.point); return; }
+    const g = this.toPlane({ o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1] }, sx, sy);
+    this.pivot = g && !g.grazing && Math.abs(g.x - this.target.x) < this.viewH * 3 && Math.abs(g.y - this.target.y) < this.viewH * 3 ? new THREE.Vector3(g.x, g.y, 0) : null;
+  }
+  onDown(e) {
+    this.canvas.setPointerCapture(e.pointerId);
+    const ev = this.evt(e);
+    this.pointers.set(e.pointerId, { x: ev.sx, y: ev.sy, sx: ev.sx, sy: ev.sy, type: e.pointerType, t: performance.now(), button: e.button });
+    if (this.pointers.size >= 2) {
+      if (this.mode === 'draw') this.emit('drawcancel', ev);
+      this.mode = 'multi'; this.multiMax = Math.max(this.multiMax || 0, this.pointers.size); this.multiT = this.multiT || performance.now(); this.multiMoved = this.multiMoved || 0;
+      const ps = [...this.pointers.values()]; const a = ps[0], b = ps[1];
+      this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      return;
+    }
+    this.multiMax = 0; this.multiT = 0; this.multiMoved = 0;
+    if (e.pointerType === 'mouse' && e.button !== 0) { this.mode = e.button === 1 || e.shiftKey ? 'pan' : 'orbit'; if (this.mode === 'orbit') this.setPivot(ev.sx, ev.sy); return; }
+    if (e.pointerType === 'touch') { this.mode = 'touchPending'; this.downEv = ev; return; }
+    // עיפרון / עכבר שמאלי: ציור/בחירה
+    this.mode = 'penPending'; this.downEv = ev;
+    this.emit('penDown', ev);
+  }
+  onMove(e) {
+    const ev = this.evt(e); const p = this.pointers.get(e.pointerId);
+    if (!p) { if (e.pointerType !== 'touch') this.emit('hover', ev); return; }
+    const dx = ev.sx - p.x, dy = ev.sy - p.y; p.x = ev.sx; p.y = ev.sy;
+    if (this.mode === 'multi') {
+      if (this.pointers.size < 2) return;
+      const ps = [...this.pointers.values()]; const a = ps[0], b = ps[1];
+      const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      this.multiMoved += Math.abs(mx - this.pinch.mx) + Math.abs(my - this.pinch.my) + Math.abs(d - this.pinch.d);
+      if (this.multiMoved > 12) { if (this.pinch.d > 0 && d > 0) this.zoomAt(mx, my, this.pinch.d / d); this.pan(mx - this.pinch.mx, my - this.pinch.my); }
+      this.pinch = { d, mx, my }; return;
+    }
+    if (this.mode === 'orbit') { this.orbit(dx, dy); return; }
+    if (this.mode === 'pan') { this.pan(dx, dy); return; }
+    if (this.mode === 'draw') { this.emit('penDrag', ev); return; }
+    const moved = Math.hypot(ev.sx - p.sx, ev.sy - p.sy);
+    if (this.mode === 'touchPending' && moved > 10) {
+      // אצבע אחת: סיבוב — אלא אם יש ידית לגרור
+      if (this.emit('touchGrab', this.downEv)) { this.mode = 'draw'; this.emit('penDrag', ev); return; }
+      this.mode = 'orbit'; this.setPivot(this.downEv.sx, this.downEv.sy); this.orbit(ev.sx - p.sx, ev.sy - p.sy);
+    } else if (this.mode === 'penPending' && moved > (p.type === 'pen' ? 6 : 4)) {
+      const ok = this.emit('penDragStart', this.downEv);
+      if (ok === false) { this.mode = 'orbit'; this.setPivot(this.downEv.sx, this.downEv.sy); } else { this.mode = 'draw'; this.emit('penDrag', ev); }
+    }
+  }
+  onUp(e, cancel) {
+    const ev = this.evt(e); const p = this.pointers.get(e.pointerId);
+    this.pointers.delete(e.pointerId);
+    if (!p) return;
+    if (this.mode === 'multi') {
+      if (this.pointers.size === 0) {
+        if (!cancel && this.multiMoved <= 12 && performance.now() - this.multiT < 400) this.emit(this.multiMax >= 3 ? 'redo' : 'undo', ev);
+        this.mode = null; this.multiMax = 0; this.multiT = 0; this.multiMoved = 0;
+      }
+      return;
+    }
+    if (this.mode === 'draw') this.emit(cancel ? 'drawcancel' : 'penUp', ev);
+    else if ((this.mode === 'touchPending' || this.mode === 'penPending') && !cancel) this.emit('tap', ev);
+    if (this.pointers.size === 0) { this.mode = null; this.pivot = null; }
+  }
+}
+
+export function segDT(px, py, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+  let t = L2 ? ((px - a[0]) * dx + (py - a[1]) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+  return { d: Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy), t };
+}
+export function boxOf(pts) { const b = new THREE.Box3(); for (const p of pts) b.expandByPoint(new THREE.Vector3(...p)); return b; }
+export { THREE };
