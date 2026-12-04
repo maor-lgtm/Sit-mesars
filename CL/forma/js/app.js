@@ -729,7 +729,7 @@ class App {
     this.tapSelect(ev);
   }
   fingerSketchTap(ev) {
-    if (this.draw) return;
+    if (this.draw) this.endDraw(); // אצבע בזמן שרשרת קווים פתוחה: מסיימים את הקו ובוחרים
     // אצבע בוחרת קווים בסקיצה וגם צלעות של גוף (למידה בין הסקיצה לגוף)
     const c = this.pickAt(ev.sx, ev.sy, ['curve']) || this.pickAt(ev.sx, ev.sy, ['edge']);
     if (c) {
