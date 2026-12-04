@@ -44,6 +44,7 @@ export function installOps(P) {
   P.cancelOp = function (silent) {
     if (!this.op) return;
     this.op = null; this.previewBodies = null; this.gzDrag = null;
+    if (this.sketchMode && !this.tool) this.tool = 'line'; // במצב סקיצה חוזרים לכלי הקו
     this.scene.clear('gizmo'); this.scene.setPreview([]); this.scene.beginLabels('gz:'); this.scene.endLabels('gz:');
     $('#oppanel').classList.remove('on');
     if (!silent) this.refreshAll();

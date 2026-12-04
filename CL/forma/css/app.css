@@ -212,3 +212,11 @@ svg { display: block; }
 /* פינות לפילט בסקיצה */
 .skcorner { width: 14px; height: 14px; translate: -50% -50%; border-radius: 50%; background: #fff; border: 2px solid #3d6bff; box-shadow: 0 0 0 4px rgba(61,107,255,.15); pointer-events: none; }
 .skcorner.on { background: #3d6bff; box-shadow: 0 0 0 5px rgba(61,107,255,.28); }
+/* מצב סקיצה */
+#toolbar.sketching { box-shadow: var(--shadow), 0 0 0 2px rgba(61,107,255,.35); }
+.tool.exit { background: #111216; color: #fff; }
+.tool.exit:hover { background: #26272d; }
+.tool.plane { padding: 6px; justify-content: flex-start; }
+.tool.plane .tl { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tool.plane.none { color: #9a9ca3; cursor: default; }
+.tool.exit .tl { white-space: nowrap; font-size: 12.5px; }

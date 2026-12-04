@@ -29,6 +29,7 @@ export function installDraw(P) {
     if (!sk) { sk = { id: this.newId('s'), name: SK_NAMES(this.doc), frame: { ...pl.frame }, curves: [], bodyId: pl.bodyId, groups: {} }; skNew = true; }
     this.draw = { tool, sk, skNew, frame: sk.frame, pts: [], cur: null, dragMode, sides: this.lastSides || 6 };
     this.lastSk = { id: sk.id, frame: sk.frame };
+    if (!this.sketchMode) { this.sketchMode = true; this.renderToolbar(); }
     const s = this.snap(ev, null); if (!s) { this.draw = null; return false; }
     this.draw.pts = [s.p]; this.draw.cur = s.p; this.draw.chain0 = s.p; this.draw.snapInfo = s;
     this.hov = null; this.refreshHL();

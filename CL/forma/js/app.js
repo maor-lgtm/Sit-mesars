@@ -79,18 +79,31 @@ class App {
     window.addEventListener('keydown', (e) => this.onKey(e));
     document.addEventListener('gesturestart', (e) => e.preventDefault());
   }
+  // שני מצבים כמו ב-Shapr3D: מודל (Sketch פותח את מצב הסקיצה) וסקיצה (Exit Sketching מסיים)
   renderToolbar() {
-    const tb = $('#toolbar'); tb.innerHTML = '';
+    const tb = $('#toolbar'); tb.innerHTML = ''; const sm = !!this.sketchMode;
+    const btn = (t, on, extra = '') => h('button', { cls: 'tool' + (on ? ' on' : '') + (t.wide ? ' wide' : '') + extra, title: t.label + (t.key ? ` (${t.key.toUpperCase()})` : ''), onclick: () => this.pickTool(t.k) }, h('span', { cls: 'ti', html: I[t.icon || t.k] }), h('span', { cls: 'tl' }, t.label));
+    tb.classList.toggle('sketching', sm);
+    if (sm) {
+      tb.append(btn({ k: 'exitsketch', icon: 'close', label: 'Exit Sketching', wide: true }, false, ' exit'));
+      const cur = this.draw ? this.draw.sk : this.lastSk && this.sk(this.lastSk.id);
+      tb.append(h('button', { cls: 'tool wide plane' + (cur ? '' : ' none'), title: 'Look straight at the sketch plane', onclick: () => cur && this.normalToSketch() }, h('span', { cls: 'ti', html: I.sketch }), h('span', { cls: 'tl' }, cur ? cur.name : 'No active plane')));
+    }
+    let sec = null;
     for (const t of TOOLS) {
-      if (t.sec) { tb.append(h('div', { cls: 'tsec' }, t.sec)); continue; }
-      const on = this.tool === t.k || (this.op && this.op.name === t.k && !this.op.auto) || (t.k === 'select' && !this.tool && (!this.op || this.op.auto));
-      tb.append(h('button', { cls: 'tool' + (on ? ' on' : '') + (t.wide ? ' wide' : ''), title: t.label + (t.key ? ` (${t.key.toUpperCase()})` : ''), onclick: () => this.pickTool(t.k) }, h('span', { cls: 'ti', html: I[t.k] }), h('span', { cls: 'tl' }, t.label)));
+      if (t.sec) { sec = t.sec; if (sm ? sec === 'Sketch' : sec !== 'Sketch') tb.append(h('div', { cls: 'tsec' }, t.sec)); if (!sm && sec === 'Model') { /* placeholder */ } continue; }
+      if (t.k === 'select') { if (!sm) { tb.append(btn(t, !this.tool && (!this.op || this.op.auto))); tb.append(btn({ k: 'sketchmode', icon: 'sketch', label: 'Sketch', wide: true }, false)); } continue; }
+      if (sm ? sec !== 'Sketch' : sec === 'Sketch') continue;
+      tb.append(btn(t, this.tool === t.k || (this.op && this.op.name === t.k && !this.op.auto)));
     }
   }
+  enterSketch() { if (this.op) this.cancelOp(true); this.sel = []; this.softSel = false; this.sketchMode = true; this.tool = 'line'; this.setHint(this.toolHint()); this.refreshAll(); }
+  exitSketch() { this.closeNumpad(); this.endDraw(); if (this.op) this.cancelOp(true); this.sketchMode = false; this.tool = null; this.sel = []; this.softSel = false; this.setHint(''); this.refreshAll(); }
   // ביטול כל מה שפתוח: ציור, פעולה, כלי ובחירה
   cancelAll() {
     this.closeNumpad(); this.closeMenu(); this.endDraw(); if (this.op) this.cancelOp(true);
-    this.tool = null; this.measure = null; this.sel = []; this.softSel = false; this.setHint('');
+    // במצב סקיצה תמיד יש כלי פעיל (קו); יוצאים רק עם Exit Sketching
+    this.tool = this.sketchMode ? 'line' : null; this.measure = null; this.sel = []; this.softSel = false; this.setHint('');
     this.refreshAll();
   }
   // ---------- כפתורי צד: מצב תצוגה וצילום מסך ----------
@@ -142,7 +155,7 @@ class App {
     if (this.lastSk) return { frame: this.lastSk.frame, sk: null };
     return { frame: GROUND, sk: null };
   }
-  inSketchMode() { return !!((this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (!this.op && this.softSel && this.sel.some((x) => x.kind === 'curve'))); }
+  inSketchMode() { return !!(this.sketchMode || (this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (!this.op && this.softSel && this.sel.some((x) => x.kind === 'curve'))); }
   updateNormBtn() {
     const el = $('#normsk'); if (!el) return;
     let on = false;
@@ -170,6 +183,9 @@ class App {
   isSketchTool(k) { return SKETCH_TOOLS.includes(k); }
   pickTool(k) {
     if (k === 'select') { this.cancelAll(); return; }
+    if (k === 'sketchmode') { this.enterSketch(); return; }
+    if (k === 'exitsketch') { this.exitSketch(); return; }
+    if (SKETCH_TOOLS.includes(k) || k === 'skfillet' || k === 'offset') this.sketchMode = true;
     const t = TOOLS.find((x) => x.k === k);
     if (t.op) { this.endDraw(); this.tool = null; this.startOp(k); }
     else {
@@ -224,7 +240,7 @@ class App {
     try { this.openDoc(this.fromJSON(raw), false); } catch (e) { console.error(e); this.toast('Could not open this design'); }
   }
   openDoc(doc, fresh) {
-    this.doc = doc; this.sel = []; this.undoStack = []; this.redoStack = []; this.tool = null; this.op = null; this.draw = null; this.regCache.clear();
+    this.doc = doc; this.sel = []; this.undoStack = []; this.redoStack = []; this.tool = null; this.op = null; this.draw = null; this.sketchMode = false; this.regCache.clear();
     this.homeEl.style.display = 'none'; this.ws.style.display = '';
     this.scene.resize();
     this.refreshAll();
@@ -654,7 +670,7 @@ class App {
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
     const idleOp = this.op && this.op.auto && this.op.isZero();
     // במצב סקיצה: הקשה כפולה על פאה = מבט ישר אל הפאה וקירוב אליה
-    const sketchMode = (this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (this.softSel && this.sel.some((x) => x.kind === 'curve'));
+    const sketchMode = this.sketchMode || (this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (this.softSel && this.sel.some((x) => x.kind === 'curve'));
     // רק אצבע (או עכבר) — עם העיפרון שתי הקשות הן פשוט ציור
     if (dbl && sketchMode && ev.type !== 'pen' && (!this.op || idleOp) && (!this.draw || freshDraw || this.draw.committed)) {
       const hit = this.pickAt(ev.sx, ev.sy, ['face']);
@@ -740,7 +756,7 @@ class App {
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); this.redo(); return; }
-    if (k === 'escape') { if (this.draw) this.endDraw(); else if (this.op) this.cancelOp(); else if (this.tool) { this.tool = null; this.setHint(''); } else { this.sel = []; this.refreshSketches(); } this.refreshUI(); return; }
+    if (k === 'escape') { if (this.draw) this.endDraw(); else if (this.op) this.cancelOp(); else if (this.sketchMode) { this.exitSketch(); return; } else if (this.tool) { this.tool = null; this.setHint(''); } else { this.sel = []; this.refreshSketches(); } this.refreshUI(); return; }
     if (k === 'enter' && this.op) { this.commitOp(); return; }
     if ((k === 'delete' || k === 'backspace') && this.sel.length && !this.op) { this.deleteSel(); return; }
     const t = TOOLS.find((x) => x.key === k); if (t && !e.ctrlKey && !e.metaKey) this.pickTool(t.k);
