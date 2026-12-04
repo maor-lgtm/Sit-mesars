@@ -1,4 +1,5 @@
 // Forma — אפליקציית מידול ישיר לאייפד ועיפרון
+import { toSTEP } from './step.js';
 import { initKernel, M, v3, edgeFromSegments } from './geo.js';
 import { GROUND, sketchRegions, curvePts, toWorld, frameFor, packBody, unpackBody, toSTL, parseSTL, meshFromTriangles, arcEnds } from './kernel.js';
 import { Scene3D, THREE, boxOf } from './scene.js';
@@ -455,6 +456,7 @@ class App {
   }
   exportMenu(anchor) {
     this.menu(anchor, [
+      { icon: 'export', label: 'Export STEP (CAD)', fn: () => this.exportSTEP() },
       { icon: 'export', label: 'Export STL (3D print)', fn: () => this.exportSTL() },
       { icon: 'export', label: 'Export design file (.forma)', fn: () => this.download(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
       { sep: 1 },
@@ -469,6 +471,15 @@ class App {
     const list = this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));
     if (!list.length) { this.toast('Nothing to export'); return; }
     this.download(toSTL(list.map((b) => b.mf)), this.doc.name + '.stl');
+  }
+  exportBodies() {
+    const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
+    return this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));
+  }
+  exportSTEP() {
+    const list = this.exportBodies(); if (!list.length) { this.toast('Nothing to export'); return; }
+    try { const r = toSTEP(list, this.doc.name || 'Forma'); this.download(r.blob, (this.doc.name || 'Forma') + '.step'); this.toast(`STEP exported · ${list.length} bod${list.length > 1 ? 'ies' : 'y'}`); }
+    catch (e) { console.error(e); this.toast('STEP export failed'); }
   }
   pickFile(accept) { return new Promise((res) => { const i = h('input', { type: 'file', accept, style: { display: 'none' }, onchange: () => { res(i.files[0] || null); i.remove(); } }); document.body.append(i); i.click(); }); }
   async importSTL() {
