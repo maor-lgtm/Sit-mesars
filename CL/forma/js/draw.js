@@ -197,6 +197,9 @@ export function installDraw(P) {
     if (sk.hidden) sk.hidden = false;
     const ids = [];
     for (const c of curves) { c.id = this.newId('c'); if (group) c.g = group; sk.curves.push(c); ids.push(c.id); }
+    // אילוצים אוטומטיים: קו אופקי/אנכי מדויק
+    sk.rules = sk.rules || [];
+    for (const c of curves) if (c.t === 'line' && d2(c.a, c.b) > 1e-9) { if (Math.abs(c.a[1] - c.b[1]) < 1e-9) sk.rules.push({ id: this.newId('k'), t: 'h', refs: [c.id] }); else if (Math.abs(c.a[0] - c.b[0]) < 1e-9) sk.rules.push({ id: this.newId('k'), t: 'v', refs: [c.id] }); }
     D.cands = null;
     this.sel = ids.map((cid) => ({ kind: 'curve', skId: sk.id, cid })); this.softSel = true;
     this.refreshSketches(); this.scheduleSave(); this.refreshUI();
@@ -361,11 +364,11 @@ export function installDraw(P) {
         }
         if (grp && grp.type === 'rect') continue;
         if (c.t === 'line') this.dimLine(sk.frame, c.a, c.b, 'dm:', c.id, fmt(d2(c.a, c.b)) + ' mm', () => this.numpad('Length', d2(c.a, c.b), 'mm', (v) => this.editLine(sk, c, v)), this.dimSide(sk.frame, c.a, c.b));
-        if (c.t === 'circle') pill(c.id, 'Ø' + fmt(2 * c.r), [c.c[0] + c.r * 0.7071, c.c[1] + c.r * 0.7071], () => this.numpad('Diameter', 2 * c.r, 'mm', (v) => { if (v <= 0) return; this.pushUndo(); c.r = v / 2; this.changed(); }));
+        if (c.t === 'circle') pill(c.id, 'Ø' + fmt(2 * c.r), [c.c[0] + c.r * 0.7071, c.c[1] + c.r * 0.7071], () => this.numpad('Diameter', 2 * c.r, 'mm', (v) => { if (v <= 0) return; if (c.lock) { this.toast('This curve is locked'); return; } this.withSolve(sk, () => { this.setValRule(sk, 'rad', c.id, v / 2); c.r = v / 2; }, [c.id + ':c']); }));
         if (c.t === 'arc') { const m = (c.a0 + c.a1 + (c.a1 < c.a0 ? 2 * Math.PI : 0)) / 2; pill(c.id, 'R' + fmt(c.r), [c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)], () => this.numpad('Radius', c.r, 'mm', (v) => this.editArc(sk, c, v))); }
       }
     }
-    S.endLabels('dm:'); S.render();
+    S.endLabels('dm:'); if (this.renderRules) this.renderRules(); S.render();
   };
   P.movePt = function (sk, from, to, skip) {
     const tol = 1e-6 * (1 + Math.abs(from[0]) + Math.abs(from[1]));
@@ -375,8 +378,12 @@ export function installDraw(P) {
       if (c.t === 'line') { if (d2(c.a, from) < tol) c.a = [...to]; if (d2(c.b, from) < tol) c.b = [...to]; }
     }
   };
+  P.setValRule = function (sk, t, cid, v) { sk.rules = (sk.rules || []).filter((r) => !(r.t === t && r.refs[0] === cid)); sk.rules.push({ id: this.newId('k'), t, refs: [cid], v }); };
   P.editLine = function (sk, c, L) {
-    if (!(L > 0)) return; if (c.lock) { this.toast('This curve is locked'); return; } this.pushUndo();
+    if (!(L > 0)) return; if (c.lock) { this.toast('This curve is locked'); return; }
+    this.withSolve(sk, () => { this.setValRule(sk, 'len', c.id, L); this._editLineGeo(sk, c, L); }, [c.id + ':a']);
+  };
+  P._editLineGeo = function (sk, c, L) {
     const d = d2(c.a, c.b); const nb = [c.a[0] + ((c.b[0] - c.a[0]) * L) / d, c.a[1] + ((c.b[1] - c.a[1]) * L) / d];
     // אם הקו הוא צלע של מלבן/מקבילית — גם הצלע שממול זזה ונשארת באותו אורך
     const tol = 1e-6 * (1 + d); const lines = sk.curves.filter((x) => x.t === 'line' && x !== c);
@@ -392,14 +399,17 @@ export function installDraw(P) {
     }
     const delta = [nb[0] - c.b[0], nb[1] - c.b[1]];
     if (opp) { const no = [opp[0] + delta[0], opp[1] + delta[1]]; this.movePt(sk, opp, no); }
-    this.movePt(sk, c.b, nb, c); c.b = nb; this.changed();
+    this.movePt(sk, c.b, nb, c); c.b = nb;
   };
   P.editArc = function (sk, c, r) {
-    if (!(r > 0)) return; this.pushUndo();
-    const [a0, b0] = arcEnds(c); c.r = r; const [a1, b1] = arcEnds(c); this.movePt(sk, a0, a1, c); this.movePt(sk, b0, b1, c); this.changed();
+    if (!(r > 0)) return; if (c.lock) { this.toast('This curve is locked'); return; }
+    this.withSolve(sk, () => { this.setValRule(sk, 'rad', c.id, r); const [a0, b0] = arcEnds(c); c.r = r; const [a1, b1] = arcEnds(c); this.movePt(sk, a0, a1, c); this.movePt(sk, b0, b1, c); }, [c.id + ':c']);
   };
   P.editRect = function (sk, g, which, v) {
-    if (!(v > 0)) return; this.pushUndo();
+    if (!(v > 0)) return;
+    this.withSolve(sk, () => this._editRectGeo(sk, g, which, v), []);
+  };
+  P._editRectGeo = function (sk, g, which, v) {
     const grp = sk.groups[g]; const ls = sk.curves.filter((x) => x.g === g);
     const xs = ls.flatMap((l) => [l.a[0], l.b[0]]), ys = ls.flatMap((l) => [l.a[1], l.b[1]]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -415,7 +425,7 @@ export function installDraw(P) {
     const tmp = moves.map(([a], i) => [a, [1e9 + i, 1e9 + i]]);
     for (const [a, t] of tmp) this.movePt(sk, a, t);
     moves.forEach(([, b], i) => this.movePt(sk, tmp[i][1], b));
-    this.changed();
+    const L = ls.find((l) => which === 'w' ? Math.abs(l.a[1] - l.b[1]) < 1e-9 : Math.abs(l.a[0] - l.b[0]) < 1e-9); if (L) this.setValRule(sk, 'len', L.id, v);
   };
 }
 

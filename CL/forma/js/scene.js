@@ -8,7 +8,7 @@ import { v3, analyzeFaces } from './geo.js';
 import { toWorld, curvePts, triangulateLoops, pointInLoops } from './kernel.js';
 
 export const C = {
-  accent: 0x3d6bff, accentHi: 0x6f92ff, body: '#d5d9e0', edge: 0x232a36, curve: 0x2b3b5c, curveCons: 0x8a94a8,
+  accent: 0x3d6bff, accentHi: 0x6f92ff, body: '#cbcbcd', edge: 0x1f1f22, curve: 0x2a2c31, curveCons: 0x8c8c90,
   region: 0x8fb0ff, regionSel: 0x3d6bff, hover: 0xffa53d,
 };
 
@@ -175,7 +175,7 @@ export class Scene3D {
       if (Math.abs(y) > step * 0.01) (isMy ? maj : minor).push(cx - n * step, y, 0, cx + n * step, y, 0);
     }
     const mk = (arr, col, op) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false })); };
-    this.groups.grid.add(mk(minor, 0x8b95a8, 0.18), mk(maj, 0x6b7588, 0.32));
+    this.groups.grid.add(mk(minor, 0x8e8e8e, 0.2), mk(maj, 0x6e6e6e, 0.34));
     const L = n * step;
     this.groups.grid.add(mk([cx - L, 0, 0, cx + L, 0, 0], 0xe5484d, 0.7), mk([0, cy - L, 0, 0, cy + L, 0], 0x30a46c, 0.7));
   }
@@ -200,10 +200,25 @@ export class Scene3D {
     for (let t = 0; t < nt; t++) { const f = info.triFace[t]; const planar = info.faces[f].planar; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; P.set([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]], t * 9 + k * 3); N.set(planar ? info.triN[t] : v3.norm(vn.get(vi * 100000 + f)), t * 9 + k * 3); } }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.computeBoundingBox(); geo.computeBoundingSphere();
     const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.color || C.body), metalness: 0.15, roughness: 0.5, envMapIntensity: 0.55, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 });
+    if (!b.ghost) this.applyMode(mat);
     const m = new THREE.Mesh(geo, mat); m.userData.bodyId = b.id;
     const group = new THREE.Group(); group.add(m);
     group.add(this.segs(info.edges, C.edge, 1.3, {}));
     return { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id };
+  }
+  // מצבי תצוגה: shaded / wire / xray
+  applyMode(mat) {
+    const m = this.displayMode || 'shaded';
+    mat.colorWrite = m !== 'wire'; mat.depthWrite = m === 'shaded'; mat.transparent = m === 'xray'; mat.opacity = m === 'xray' ? 0.28 : 1; mat.needsUpdate = true;
+  }
+  setDisplayMode(m) { this.displayMode = m; for (const bv of this.bodyViews.values()) this.applyMode(bv.mesh.material); this.needs = true; }
+  // צילום מסך של התצוגה (עם רקע)
+  screenshot() {
+    this.renderer.render(this.scene, this.camera);
+    const src = this.canvas; const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(c.width / 2, c.height * 0.1, 0, c.width / 2, c.height * 0.1, Math.max(c.width, c.height));
+    g.addColorStop(0, '#f6f6f6'); g.addColorStop(0.55, '#e9e9ea'); g.addColorStop(1, '#dcdcde'); ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(src, 0, 0); return c;
   }
   updateSilhouette() {
     const q = this.camera.quaternion; const key = q.toArray().map((x) => x.toFixed(4)).join();

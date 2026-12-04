@@ -7,6 +7,7 @@ import { store } from './store.js';
 import { installDraw } from './draw.js';
 import { installOps } from './ops.js';
 import { installCons } from './constraints.js';
+import { pruneRules } from './solver.js';
 import { VERSION } from './version.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
@@ -65,9 +66,10 @@ class App {
     this.ws = h('div', { id: 'ws' }, vp,
       h('div', { id: 'topbar' },
         h('div', { cls: 'pill' }, h('button', { cls: 'ib', title: 'Projects', html: I.home, onclick: () => this.showHome() }), h('div', { id: 'docname', onclick: () => this.renameDoc() })),
-        h('div', { cls: 'pill' }, h('button', { cls: 'ib', id: 'bUndo', title: 'Undo', html: I.undo, onclick: () => this.undo() }), h('button', { cls: 'ib', id: 'bRedo', title: 'Redo', html: I.redo, onclick: () => this.redo() })),
         h('div', { cls: 'pill' }, h('button', { cls: 'ib', title: 'Views', html: I.views, onclick: (e) => this.viewsMenu(e.currentTarget) }), h('button', { cls: 'ib', id: 'bItems', title: 'Items', html: I.items, onclick: () => this.toggleItems() }), h('button', { cls: 'ib', title: 'Export', html: I.export, onclick: (e) => this.exportMenu(e.currentTarget) }))),
-      h('div', { id: 'toolbar' }), h('div', { id: 'ctx' }), h('div', { id: 'oppanel' }), h('div', { id: 'hint' }), h('div', { id: 'info' }), h('div', { id: 'items' }), h('div', { id: 'toast' }));
+      h('div', { id: 'toolbar' }), h('div', { id: 'rcol' }, h('div', { id: 'side' }), h('div', { id: 'cons' })),
+      h('div', { cls: 'pill', id: 'undo' }, h('button', { cls: 'ib', id: 'bUndo', title: 'Undo', html: I.undo, onclick: () => this.undo() }), h('button', { cls: 'ib', id: 'bRedo', title: 'Redo', html: I.redo, onclick: () => this.redo() })),
+      h('div', { id: 'ctx' }), h('div', { id: 'oppanel' }), h('div', { id: 'hint' }), h('div', { id: 'info' }), h('div', { id: 'items' }), h('div', { id: 'toast' }));
     app.append(this.homeEl, this.ws);
     this.scene = new Scene3D(vp, $('#overlay'));
     this.bindScene();
@@ -88,6 +90,24 @@ class App {
     this.closeNumpad(); this.closeMenu(); this.endDraw(); if (this.op) this.cancelOp(true);
     this.tool = null; this.measure = null; this.sel = []; this.softSel = false; this.setHint('');
     this.refreshAll();
+  }
+  // ---------- כפתורי צד: מצב תצוגה וצילום מסך ----------
+  renderSide() {
+    const el = $('#side'); if (!el) return; el.innerHTML = '';
+    const MODES = { shaded: 'Shaded', wire: 'Wireframe', xray: 'X-Ray' };
+    const mode = this.scene.displayMode || 'shaded';
+    const B = (icon, label, sub, fn) => el.append(h('button', { cls: 'cons', title: label, onclick: fn }, h('span', { cls: 'cl' }, label, sub ? h('small', {}, sub) : null), h('span', { cls: 'cic', html: I[icon] })));
+    B('display', 'Display Modes', MODES[mode], (e) => this.menu(e.currentTarget, Object.entries(MODES).map(([k, l]) => ({ label: (k === mode ? '✓ ' : '') + l, fn: () => { this.scene.setDisplayMode(k); this.renderSide(); } }))));
+    B('camera', 'Screenshot', '', () => this.takeScreenshot());
+  }
+  async takeScreenshot() {
+    const c = this.scene.screenshot();
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png')); if (!blob) return;
+    const name = (this.doc ? this.doc.name : 'Forma').replace(/[^\w\- ]+/g, '') + ' screenshot.png';
+    const file = new File([blob], name, { type: 'image/png' });
+    try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    this.toast('Screenshot saved');
   }
   isSketchTool(k) { return SKETCH_TOOLS.includes(k); }
   pickTool(k) {
@@ -230,7 +250,7 @@ class App {
     if (!this.doc) return;
     $('#docname').textContent = this.doc.name;
     $('#bUndo').disabled = !this.undoStack.length && !this.op && !this.draw; $('#bRedo').disabled = !this.redoStack.length;
-    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims(); this.renderCons();
+    this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims(); this.renderCons(); this.renderSide();
     if (this.itemsOpen) this.renderItems();
     if (this.op) this.renderOp();
   }
@@ -363,11 +383,11 @@ class App {
     this.doc.bodies = this.doc.bodies.filter((b) => !bodies.has(b.id));
     for (const it of this.sel) {
       const sk = it.skId && this.sk(it.skId); if (!sk) continue;
-      if (it.kind === 'curve') sk.curves = sk.curves.filter((c) => c.id !== it.cid);
+      if (it.kind === 'curve') { sk.curves = sk.curves.filter((c) => c.id !== it.cid); pruneRules(sk); }
       if (it.kind === 'region') {
         // מחיקת אזור = מחיקת העקומות שתוחמות אותו בלבד
         const r = this.regionsOf(sk).find((x) => x.key === it.key);
-        if (r) sk.curves = sk.curves.filter((c) => !curveOnLoops(c, r.loops));
+        if (r) { sk.curves = sk.curves.filter((c) => !curveOnLoops(c, r.loops)); pruneRules(sk); }
       }
     }
     this.doc.sketches = this.doc.sketches.filter((s) => s.curves.length);

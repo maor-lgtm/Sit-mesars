@@ -1,6 +1,8 @@
 // Forma — פאנל אילוצים לסקיצה (Parallel, Perpendicular, ...)
 // האילוצים מופעלים כפעולה גאומטרית חד-פעמית על הקווים הנבחרים
-import { h, $ } from './app.js';
+import { h, $, fmt } from './app.js';
+import { solveSketch, initRule, pointOf } from './solver.js';
+import { toWorld } from './kernel.js';
 
 const S2 = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const CI = {
@@ -46,7 +48,9 @@ export function installCons(P) {
     const cs = this.selCurves().map((x) => x.c); const n = cs.length;
     const lines = cs.filter(isLine), rounds = cs.filter(isRound);
     const all = (f) => n > 0 && cs.every(f);
-    return [
+    const sk = n ? this.selCurves()[0].sk : null; const have = new Set(((sk && sk.rules) || []).map(this.ruleKey));
+    const has = (k) => { try { const R = this.rulesFor(k, sk, cs); return R.length > 0 && R.every((r) => have.has(this.ruleKey(r))); } catch (e) { return false; } };
+    const D = [
       { k: 'parallel', label: 'Parallel', ok: n >= 2 && all(isLine) },
       { k: 'perpendicular', label: 'Perpendicular', ok: n === 2 && all(isLine) },
       { k: 'tangent', label: 'Tangent', ok: n === 2 && rounds.length >= 1 },
@@ -61,11 +65,13 @@ export function installCons(P) {
       { k: 'lock', label: 'Lock', ok: n >= 1, on: all((c) => c.lock) },
       { k: 'construction', label: 'Make Construction', ok: n >= 1, on: all((c) => c.cons) },
     ];
+    for (const d of D) if (d.ok && d.on === undefined) d.on = has(d.k);
+    return D;
   };
 
   P.renderCons = function () {
     let el = $('#cons');
-    if (!el) { el = h('div', { id: 'cons' }); $('#app').append(el); }
+    if (!el) return;
     const show = this.doc && !this.op && ((this.tool && this.isSketchTool(this.tool)) || this.draw || this.sel.some((s) => s.kind === 'curve'));
     el.classList.toggle('on', !!show); el.innerHTML = '';
     if (!show) return;
@@ -79,67 +85,97 @@ export function installCons(P) {
     return ({ parallel: 'Select two or more lines', perpendicular: 'Select two lines', tangent: 'Select a line and a circle/arc, or two circles', coincident: 'Select two curves', midpoint: 'Select a line and another curve', concentric: 'Select two circles or arcs', hv: 'Select one or more lines', equal: 'Select two or more lines, or circles/arcs', symmetry: 'Select two curves, then the symmetry line', disconnect: 'Select curves', lock: 'Select curves', construction: 'Select curves' })[k];
   };
 
+  // ---------- אילוצים קבועים (נשמרים ב-sk.rules ונפתרים בכל עריכה) ----------
+  P.ruleKey = (r) => r.t + '|' + [...r.refs].sort().join(',');
+  // שינוי + פתרון; אם יש סתירה — חוזרים אחורה
+  P.withSolve = function (sk, mutate, pins = [], msg) {
+    const snap = JSON.stringify({ curves: sk.curves, rules: sk.rules || [] });
+    this.pushUndo();
+    mutate();
+    const res = solveSketch(sk, pins);
+    if (!res.ok) {
+      const o = JSON.parse(snap); sk.curves = o.curves; sk.rules = o.rules; this.undoStack.pop();
+      this.toast(msg || "Can't apply — it conflicts with other constraints");
+      this.changed(); return false;
+    }
+    this.changed(); return true;
+  };
+  P.solveNow = function (sk, pins) { if (sk && sk.rules && sk.rules.length) solveSketch(sk, pins); };
+
+  P.rulesFor = function (k, sk, cs) {
+    const R = [];
+    const ptsOf = (c) => isLine(c) ? [c.id + ':a', c.id + ':b'] : c.t === 'arc' ? [c.id + ':c', c.id + ':s', c.id + ':e'] : [c.id + ':c'];
+    const near = (A, B) => { let best = null; for (const p of A) for (const q of B) { const dd = d2(pointOf(sk, p), pointOf(sk, q)); if (!best || dd < best.d) best = { d: dd, p, q }; } return best; };
+    const ref = cs[0];
+    switch (k) {
+      case 'hv': for (const c of cs) { const v = sub(c.b, c.a); R.push({ t: Math.abs(v[0]) >= Math.abs(v[1]) ? 'h' : 'v', refs: [c.id] }); } break;
+      case 'parallel': for (const c of cs.slice(1)) R.push({ t: 'par', refs: [ref.id, c.id] }); break;
+      case 'perpendicular': R.push({ t: 'perp', refs: [ref.id, cs[1].id] }); break;
+      case 'equal': for (const c of cs.slice(1)) R.push({ t: 'eq', refs: [ref.id, c.id] }); break;
+      case 'concentric': R.push({ t: 'conc', refs: [ref.id, cs[1].id] }); break;
+      case 'coincident': { const b = near(ptsOf(ref), ptsOf(cs[1])); R.push({ t: 'coin', refs: [b.p, b.q] }); break; }
+      case 'midpoint': { const L = isLine(ref) ? ref : cs[1]; const X = L === ref ? cs[1] : ref; const m = mul(add(L.a, L.b), 0.5); const b = near([L.id + ':a'], ptsOf(X)); let q = b.q; let bd = Infinity; for (const r of ptsOf(X)) { const dd = d2(pointOf(sk, r), m); if (dd < bd) { bd = dd; q = r; } } R.push({ t: 'mid', refs: [L.id, q] }); break; }
+      case 'tangent': { const line = cs.find(isLine); const rs = cs.filter(isRound); R.push({ t: 'tan', refs: line ? [line.id, rs[0].id] : [rs[0].id, rs[1].id] }); break; }
+      case 'symmetry': R.push({ t: 'sym', refs: [cs[0].id, cs[1].id, cs[2].id] }); break;
+    }
+    return R.map((r) => initRule(sk, r));
+  };
+
   P.applyCons = function (k) {
     const list = this.selCurves(); if (!list.length) return;
     const sk = list[0].sk; const cs = list.map((x) => x.c);
     if (k === 'construction') { this.toggleConstruction(); return; }
-    this.pushUndo();
-    if (k === 'lock') { const v = !cs.every((c) => c.lock); cs.forEach((c) => { c.lock = v; }); this.toast(v ? 'Locked' : 'Unlocked'); this.changed(); return; }
-    if (k === 'disconnect') { const v = !cs.every((c) => c.loose); cs.forEach((c) => { c.loose = v; }); this.toast(v ? 'Disconnected — edits no longer drag connected curves' : 'Reconnected'); this.changed(); return; }
-    // הקו/עקומה הראשונה היא הייחוס; השאר זזים אליה. עקומה נעולה לא זזה.
-    const movable = (c) => { if (c.lock) { this.toast('This curve is locked'); return false; } return true; };
-    const ref = cs[0];
-    const lenDir = (c) => { const v = sub(c.b, c.a); return [Math.hypot(...v), unit(v)]; };
-    const setLineDir = (c, dir) => { const [L, d0] = lenDir(c); const s = dot(d0, dir) >= 0 ? 1 : -1; this.setEnd(sk, c, 'b', add(c.a, mul(dir, L * s))); };
-    switch (k) {
-      case 'hv': for (const c of cs) { if (!movable(c)) continue; const v = sub(c.b, c.a); setLineDir(c, Math.abs(v[0]) >= Math.abs(v[1]) ? [1, 0] : [0, 1]); } break;
-      case 'parallel': { const [, d] = lenDir(ref); for (const c of cs.slice(1)) if (movable(c)) setLineDir(c, d); break; }
-      case 'perpendicular': { const [, d] = lenDir(ref); if (movable(cs[1])) setLineDir(cs[1], [-d[1], d[0]]); break; }
-      case 'equal': {
-        if (isLine(ref)) { const [L] = lenDir(ref); for (const c of cs.slice(1)) if (movable(c)) { const [, d] = lenDir(c); this.setEnd(sk, c, 'b', add(c.a, mul(d, L))); } }
-        else for (const c of cs.slice(1)) if (movable(c)) c.r = ref.r;
-        break;
-      }
-      case 'concentric': if (movable(cs[1])) cs[1].c = [...ref.c]; break;
-      case 'coincident': {
-        const pts = (c) => isLine(c) ? [['a', c.a], ['b', c.b]] : [['c', c.c]];
-        let best = null;
-        for (const [, p] of pts(ref)) for (const [w, q] of pts(cs[1])) { const dd = d2(p, q); if (!best || dd < best.d) best = { d: dd, p, w }; }
-        if (best && movable(cs[1])) { if (best.w === 'c') cs[1].c = [...best.p]; else this.setEnd(sk, cs[1], best.w, best.p); }
-        break;
-      }
-      case 'midpoint': {
-        const L = isLine(ref) ? ref : cs[1]; const X = L === ref ? cs[1] : ref;
-        const m = mul(add(L.a, L.b), 0.5);
-        if (!movable(X)) break;
-        if (isLine(X)) { const w = d2(X.a, m) <= d2(X.b, m) ? 'a' : 'b'; this.setEnd(sk, X, w, m); } else X.c = m;
-        break;
-      }
-      case 'tangent': {
-        const line = cs.find(isLine);
-        if (line) {
-          const R = cs.find(isRound); if (!movable(R)) break;
-          const d = unit(sub(line.b, line.a)); const nrm = [-d[1], d[0]]; const s = dot(sub(R.c, line.a), nrm);
-          R.c = add(R.c, mul(nrm, (s >= 0 ? 1 : -1) * R.r - s));
-        } else {
-          const [A, B] = cs; if (!movable(B)) break; const v = sub(B.c, A.c); const D = Math.hypot(...v) || 1;
-          const ext = A.r + B.r, int = Math.abs(A.r - B.r); const target = Math.abs(D - ext) <= Math.abs(D - int) ? ext : int;
-          B.c = add(A.c, mul(unit(D > 1e-9 ? v : [1, 0]), target));
-        }
-        break;
-      }
-      case 'symmetry': {
-        const ax = cs[2]; const d = unit(sub(ax.b, ax.a));
-        const mir = (p) => { const v = sub(p, ax.a); const t = dot(v, d); const f = add(ax.a, mul(d, t)); return sub(mul(f, 2), p); };
-        const [A, B] = cs; if (!movable(B)) break;
-        if (isLine(A)) {
-          const ma = mir(A.a), mb = mir(A.b);
-          const swap = d2(B.a, mb) + d2(B.b, ma) < d2(B.a, ma) + d2(B.b, mb);
-          this.setEnd(sk, B, 'a', swap ? mb : ma); this.setEnd(sk, B, 'b', swap ? ma : mb);
-        } else { B.c = mir(A.c); B.r = A.r; }
-        break;
-      }
+    if (k === 'lock') { this.pushUndo(); const v = !cs.every((c) => c.lock); cs.forEach((c) => { c.lock = v; }); this.toast(v ? 'Locked' : 'Unlocked'); this.changed(); return; }
+    if (k === 'disconnect') {
+      this.pushUndo(); const v = !cs.every((c) => c.loose); cs.forEach((c) => { c.loose = v; });
+      if (v) { const ids = new Set(cs.map((c) => c.id)); sk.rules = (sk.rules || []).filter((r) => !(r.t === 'coin' && r.refs.some((x) => ids.has(x.split(':')[0])))); }
+      this.toast(v ? 'Disconnected' : 'Reconnected'); this.changed(); return;
     }
-    this.changed();
+    const add2 = this.rulesFor(k, sk, cs); sk.rules = sk.rules || [];
+    const have = new Set(sk.rules.map(this.ruleKey));
+    if (add2.every((r) => have.has(this.ruleKey(r)))) { // לחיצה חוזרת = הסרה
+      const del = new Set(add2.map(this.ruleKey)); this.pushUndo(); sk.rules = sk.rules.filter((r) => !del.has(this.ruleKey(r))); this.toast('Constraint removed'); this.changed(); return;
+    }
+    this.withSolve(sk, () => { for (const r of add2) if (!have.has(this.ruleKey(r))) { r.id = this.newId('k'); sk.rules.push(r); } }, [cs[0].id]);
+  };
+
+  // ---------- תגיות אילוצים על השרטוט ----------
+  const GLYPH = { h: 'H', v: 'V', par: '∥', perp: '⊥', eq: '=', conc: '◎', tan: 'T', coin: '•', mid: 'M', sym: '⇹' };
+  P.renderRules = function () {
+    const S = this.scene; S.beginLabels('rk:');
+    const act = new Set(this.sel.filter((s) => s.kind === 'curve').map((s) => s.skId)); if (this.draw && this.draw.sk) act.add(this.draw.sk.id);
+    if (!this.op) for (const sk of this.doc.sketches) {
+      if (!act.has(sk.id) || !sk.rules || sk.hidden) continue;
+      const byId = new Map(sk.curves.map((c) => [c.id, c])); const cnt = new Map(); const wpp = S.wpp;
+      const place = (cid, rule, glyph, cls) => {
+        const c = byId.get(cid); if (!c) return;
+        let p, t;
+        if (isLine(c)) { p = mul(add(c.a, c.b), 0.5); t = unit(sub(c.b, c.a)); }
+        else { const an = c.t === 'arc' ? (c.a0 + c.a1) / 2 + (c.a1 < c.a0 ? Math.PI : 0) : -Math.PI / 4; p = [c.c[0] + c.r * Math.cos(an), c.c[1] + c.r * Math.sin(an)]; t = [-Math.sin(an), Math.cos(an)]; }
+        const k = cnt.get(cid) || 0; cnt.set(cid, k + 1);
+        const nrm = [-t[1], t[0]]; const q = add(add(p, mul(nrm, -wpp * 16)), mul(t, wpp * 22 * (k - 0.5) + wpp * 14));
+        const el = S.label('rk:' + rule.id + ':' + cid, glyph, toWorld(sk.frame, q[0], q[1]), 'rbadge ' + (cls || ''), (e) => { e.addEventListener('pointerdown', (ev) => ev.stopPropagation()); e.addEventListener('click', () => e._fn && e._fn(e)); });
+        el._fn = (e) => this.ruleMenu(e, sk, rule);
+      };
+      for (const r of sk.rules) {
+        if (!r.id) r.id = this.newId('k');
+        if (r.t === 'len') place(r.refs[0], r, fmt(r.v) + ' mm', 'dim');
+        else if (r.t === 'rad') place(r.refs[0], r, 'R ' + fmt(r.v), 'dim');
+        else if (r.t === 'coin' || r.t === 'mid') place(r.refs[r.t === 'mid' ? 0 : 1].split(':')[0], r, GLYPH[r.t]);
+        else if (r.t === 'sym') place(r.refs[2], r, GLYPH.sym);
+        else for (const id of r.refs) place(id.split(':')[0], r, GLYPH[r.t]);
+      }
+      for (const c of sk.curves) if (c.lock) place(c.id, { id: 'L' + c.id, t: 'lock', refs: [c.id] }, '🔒', 'lock');
+    }
+    S.endLabels('rk:');
+  };
+  P.ruleMenu = function (el, sk, rule) {
+    const items = [];
+    if (rule.t === 'lock') items.push({ label: 'Unlock', fn: () => { this.pushUndo(); const c = sk.curves.find((x) => x.id === rule.refs[0]); if (c) c.lock = false; this.changed(); } });
+    else {
+      if (rule.t === 'len' || rule.t === 'rad') items.push({ label: 'Edit value', fn: () => this.numpad(rule.t === 'len' ? 'Length' : 'Radius', rule.v, 'mm', (v) => { if (v > 0) this.withSolve(sk, () => { rule.v = v; }, []); }) });
+      items.push({ label: 'Delete constraint', danger: true, fn: () => { this.pushUndo(); sk.rules = sk.rules.filter((r) => r !== rule); this.changed(); } });
+    }
+    this.menu(el, items);
   };
 }

@@ -1,6 +1,6 @@
 :root {
   --accent: #3d6bff; --accent-soft: rgba(61,107,255,.12); --ink: #161b26; --ink2: #5b6476; --line: rgba(20,28,45,.09);
-  --panel: rgba(255,255,255,.88); --panel-solid: #fff; --bg: #eef0f4; --danger: #e5484d;
+  --panel: rgba(255,255,255,.88); --panel-solid: #fff; --bg: #e9e9ea; --danger: #e5484d;
   --shadow: 0 1px 2px rgba(16,24,40,.06), 0 8px 24px rgba(16,24,40,.10); --r: 16px;
   --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
@@ -39,7 +39,7 @@ svg { display: block; }
 
 /* ---------- סביבת העבודה ---------- */
 #ws { position: fixed; inset: 0; }
-#vp { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 10%, #fbfcfd 0%, #eef0f4 55%, #e2e6ed 100%); touch-action: none; }
+#vp { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 10%, #f6f6f6 0%, #e9e9ea 55%, #dcdcde 100%); touch-action: none; }
 #vp canvas.gl { position: absolute; inset: 0; touch-action: none; }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 #overlay > div { position: absolute; left: 0; top: 0; will-change: transform; }
@@ -52,7 +52,7 @@ svg { display: block; }
 .ib.sm svg { width: 18px; height: 18px; }
 #docname { font-weight: 600; font-size: 15px; padding: 0 12px 0 6px; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 
-#toolbar { position: absolute; left: 12px; top: calc(var(--safe-t) + 66px); bottom: 14px; width: 136px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px; scrollbar-width: none; background: var(--panel); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-radius: 20px; box-shadow: var(--shadow); padding: 6px; z-index: 9; max-height: calc(100% - var(--safe-t) - 80px); height: max-content; }
+#toolbar { position: absolute; left: 12px; top: calc(var(--safe-t) + 66px); bottom: 80px; width: 136px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px; scrollbar-width: none; background: var(--panel); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-radius: 20px; box-shadow: var(--shadow); padding: 6px; z-index: 9; max-height: calc(100% - var(--safe-t) - 146px); height: max-content; }
 #toolbar::-webkit-scrollbar { display: none; }
 .tsec { grid-column: 1 / -1; font-size: 9.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8d96a8; text-align: center; padding: 8px 0 3px; }
 .tsec:first-child { padding-top: 4px; }
@@ -165,7 +165,7 @@ svg { display: block; }
 .gzcopy { translate: -50% 62px; pointer-events: auto; cursor: pointer; background: #fff; color: #1b2130; font-weight: 650; font-size: 14px; padding: 6px 14px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
 .gzcopy.on { background: var(--accent); color: #fff; }
 /* ---------- פאנל אילוצים (סקיצה) ---------- */
-#cons { position: absolute; right: 14px; top: calc(var(--safe-t, 0px) + 74px); display: none; flex-direction: column; align-items: flex-end; gap: 2px; z-index: 8; max-height: calc(100% - 200px); overflow-y: auto; padding: 2px; }
+#cons { display: none; flex-direction: column; align-items: flex-end; gap: 2px; padding: 0; }
 #cons.on { display: flex; }
 #cons .cons { display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--text, #1b2130); font: inherit; }
 #cons .cl { font-size: 15px; font-weight: 600; text-shadow: 0 0 6px var(--bg, #eef0f4), 0 0 3px var(--bg, #eef0f4); }
@@ -176,3 +176,18 @@ svg { display: block; }
 #cons .cons:not(.off):active .cic { scale: .94; }
 #cons .cons.on .cic { background: var(--accent); color: #fff; }
 #cons .csep { width: 30px; height: 2px; border-radius: 2px; background: rgba(0,0,0,.12); margin: 6px 7px; }
+
+/* ---------- עמודה ימנית: מצבי תצוגה, צילום מסך, אילוצים ---------- */
+#rcol { position: absolute; right: 14px; top: calc(var(--safe-t) + 70px); display: flex; flex-direction: column; align-items: flex-end; gap: 2px; z-index: 8; max-height: calc(100% - var(--safe-t) - 170px); overflow-y: auto; scrollbar-width: none; pointer-events: none; }
+#rcol > * { pointer-events: auto; }
+#side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-bottom: 8px; }
+#cons .cons, #side .cons { display: flex; align-items: center; gap: 10px; background: none; border: 0; padding: 2px 0; cursor: pointer; color: #1b1c20; font: inherit; text-align: right; }
+#side .cl, #cons .cl { font-size: 15px; font-weight: 600; text-shadow: 0 0 6px var(--bg), 0 0 3px var(--bg); }
+#side .cl small { display: block; font-size: 11px; font-weight: 500; color: #7b7d84; }
+#side .cic, #cons .cic { width: 44px; height: 44px; display: grid; place-items: center; background: #fff; border-radius: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.12); }
+#side .cic svg { width: 24px; height: 24px; }
+#undo { position: absolute; left: 12px; bottom: calc(var(--safe-b) + 14px); z-index: 10; }
+#undo .ib { width: 50px; height: 50px; }
+.rbadge { translate: -50% -50%; pointer-events: auto; cursor: pointer; min-width: 20px; height: 20px; padding: 0 5px; display: grid; place-items: center; background: #fff; color: #2a2c31; border: 1px solid rgba(0,0,0,.14); border-radius: 6px; font: 700 12px/1 ui-monospace, "SF Mono", Menlo, monospace; box-shadow: 0 1px 3px rgba(0,0,0,.15); white-space: nowrap; }
+.rbadge.dim { background: rgba(255,255,255,.92); color: #3a3c42; font-weight: 600; border-radius: 999px; padding: 0 8px; }
+.rbadge.lock { font-size: 11px; }
