@@ -629,7 +629,8 @@ class App {
     H.leave = () => { this.hov = null; this._hk = ''; this.refreshHL(); };
     H.penDown = (ev) => { };
     H.penDragStart = (ev) => this.onDragStart(ev);
-    H.touchGrab = (ev) => this.gizmoGrab(ev);
+    // חץ אקסטרוד/חיתוך/פילט נגרר רק בעיפרון — אצבע על החץ פשוט מסובבת את המבט
+    H.touchGrab = (ev) => (this.gz && this.gz.kind === 'arrow' ? false : this.gizmoGrab(ev));
     H.penDrag = (ev) => { if (this.gzDrag) this.gizmoDrag(ev); else if (this.draw) this.drawMove(ev); };
     H.penUp = (ev) => { if (this.gzDrag) { this.gzDrag = null; this.opChanged(); return; } if (this.draw) this.drawUp(ev); };
     H.drawcancel = () => { this.gzDrag = null; if (this.draw && this.draw.dragMode) this.endDraw(); };
