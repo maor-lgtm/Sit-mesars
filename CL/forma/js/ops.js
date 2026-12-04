@@ -145,16 +145,13 @@ export function installOps(P) {
     };
     const ball = (p, col = 0xffffff) => { const m = new THREE.Mesh(new THREE.SphereGeometry(S.wpp * 6, 20, 14), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); m.position.set(...p); m.renderOrder = 32; S.groups.gizmo.add(m); };
     if (g.kind === 'arrow') {
-      // חץ מעוצב: קו זוהר, ידית קפסולה עם חיצים כפולים, נקודת עיגון פועמת ותווית זכוכית
+      // חץ בסגנון Shapr3D: חץ לבן עם מסגרת כהה, צף מעל הפאה — בלי קו מחבר
       const base = v3.add(g.origin, v3.mul(g.dir, g.value() * (g.k || 1)));
-      const len = S.wpp * 88; const tip = v3.add(base, v3.mul(g.dir, len));
-      S.groups.gizmo.add(S.segs([...base, ...tip], 0x3d6bff, 10, { depthTest: false, order: 29, opacity: 0.16 }));
-      S.groups.gizmo.add(S.segs([...base, ...tip], 0x4f7bff, 2.4, { depthTest: false, order: 30 }));
-      if (Math.abs(g.value()) > 1e-9) S.groups.gizmo.add(S.segs([...g.origin, ...base], 0x8aa6ff, 1.4, { depthTest: false, order: 30, dashed: true, dash: 5, gap: 4 }));
-      g.handles.push({ key: 'arrow', a: base, b: v3.add(tip, v3.mul(g.dir, S.wpp * 26)), d: g.dir, len });
-      S.label('gz:base', '<i></i>', base, 'gzbase');
-      const hEl = S.label('gz:h', '<div class="cap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9.5l5-5 5 5M7 14.5l5 5 5-5"/></svg></div>', tip, 'gzh');
-      hEl._seg = [base, tip];
+      const ctr = v3.add(base, v3.mul(g.dir, S.wpp * 40)); const tip = v3.add(base, v3.mul(g.dir, S.wpp * 62));
+      const act = this.gzDrag && this.gzDrag.hd && this.gzDrag.hd.key === 'arrow';
+      g.handles.push({ key: 'arrow', pt: ctr, a: base, b: tip, d: g.dir, len: S.wpp * 62 });
+      const hEl = S.label('gz:h', '<div class="ico">' + SVG_ARROW + '</div>', ctr, 'gzico gzx' + (act ? ' act' : ''));
+      hEl._seg = [base, tip]; hEl._rot0 = 90;
       const v = g.value();
       S.label('gz:val', `${g.tag ? `<em>${g.tag()}</em>` : ''}<b>${fmt(g.abs ? Math.abs(v) : v, 2)}</b><small>${g.unit || 'mm'}</small>`, tip, 'gzval', (el) => { el.addEventListener('pointerdown', (e) => e.stopPropagation()); el.addEventListener('click', () => this.gzType()); });
       this.placeGizmoLabels();
@@ -219,7 +216,7 @@ export function installOps(P) {
     const g = this.gz; if (!g || !g.handles) return null; const S = this.scene;
     const tol = ev.type === 'touch' ? 30 : 18; let best = null, bd = tol;
     for (const hd of g.handles) {
-      if (hd.icon) { const q = S.project(hd.icon); const d = Math.hypot(q[0] - ev.sx, q[1] - ev.sy) - 6; if (d < bd + 8) { bd = d; best = hd; } }
+      if (hd.icon || hd.pt) { const q = S.project(hd.icon || hd.pt); const d = Math.hypot(q[0] - ev.sx, q[1] - ev.sy) - (hd.pt ? 14 : 6); if (d < bd + 8) { bd = d; best = hd; } }
       else if (hd.ring) { for (let k = 0; k < hd.ring.length - 1; k++) { const { d } = segDT(ev.sx, ev.sy, S.project(hd.ring[k]), S.project(hd.ring[k + 1])); if (d < bd) { bd = d; best = hd; } } }
       else { const { d } = segDT(ev.sx, ev.sy, S.project(hd.a), S.project(hd.b)); if (d - 8 < bd) { bd = d - 8; best = hd; } }
     }
