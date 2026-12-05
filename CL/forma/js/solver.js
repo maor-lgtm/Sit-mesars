@@ -67,6 +67,14 @@ function residuals(rule, X, A) {
       const dx = rule.lb[0] - rule.la[0], dy = rule.lb[1] - rule.la[1], n = hyp(dx, dy) || 1;
       return [((P[0] - rule.la[0]) * -dy + (P[1] - rule.la[1]) * dx) / n - rule.v];
     }
+    // מרחק בין שתי עקומות: קו-קו (מרחק אמצע הראשון מהשני, עם סימן), קו-עיגול, עיגול-עיגול (מרכזים)
+    case 'dd': {
+      let a = L(0), b = L(1); let sw = 1;
+      if (!b.a && a.a) { const t = a; a = b; b = t; sw = -1; }
+      const P = a.a ? [(a.a[0] + a.b[0]) / 2, (a.a[1] + a.b[1]) / 2] : a.c;
+      if (b.a) { const dx = b.b[0] - b.a[0], dy = b.b[1] - b.a[1], n = hyp(dx, dy) || 1; return [sw * ((P[0] - b.a[0]) * -dy + (P[1] - b.a[1]) * dx) / n - rule.v]; }
+      return [hyp(P[0] - b.c[0], P[1] - b.c[1]) - Math.abs(rule.v)];
+    }
     case 'mid': { const g = L(0); const q = pt(X, R[1]); return [(g.a[0] + g.b[0]) / 2 - q[0], (g.a[1] + g.b[1]) / 2 - q[1]]; }
     case 'conc': { const a = L(0), b = L(1); return [a.c[0] - b.c[0], a.c[1] - b.c[1]]; }
     case 'tan': {

@@ -381,8 +381,42 @@ export function installDraw(P) {
     S.endLabels('dm:'); if (this.renderRules) this.renderRules(); S.render();
   };
   // מידה בין עקומה בסקיצה לצלע של גוף: עריכה מזיזה את כל הצורה המחוברת (מיקום הסקיצה ביחס לגוף)
+  // מרחק בין שתי עקומות בסקיצה: P על הראשונה, F על השנייה, v עם סימן (כמו בפותר)
+  P.pairGeom = function (A, B) {
+    let a = A, b = B, sw = 1;
+    if (!b.a && a.a) { a = B; b = A; sw = -1; }
+    const P = a.a ? [(a.a[0] + a.b[0]) / 2, (a.a[1] + a.b[1]) / 2] : a.c; if (!P || !(b.a || b.c)) return null;
+    let F, v;
+    if (b.a) { const dx = b.b[0] - b.a[0], dy = b.b[1] - b.a[1], n = Math.hypot(dx, dy) || 1; const sd = ((P[0] - b.a[0]) * -dy + (P[1] - b.a[1]) * dx) / n; F = [P[0] + dy / n * sd, P[1] - dx / n * sd]; v = sw * sd; }
+    else { F = b.c; v = d2(P, F); }
+    // u: כיוון יחידה מהצד של B אל הצד של A (הזזת A ב-u מגדילה את המרחק)
+    const L = d2(P, F); const u = L > 1e-9 ? [(P[0] - F[0]) / L, (P[1] - F[1]) / L] : null;
+    return sw > 0 ? { P, F, v, d: L, uA: u } : { P: F, F: P, v, d: L, uA: u && [-u[0], -u[1]] };
+  };
+  P.editPair = function (sk, cA, cB, val) {
+    if (!(val >= 0)) return; const g = this.pairGeom(cA, cB); if (!g || !g.uA) return;
+    // זזה הצורה הקטנה מבין השתיים
+    const area = (c) => { const xs = [], ys = []; for (const x of this.shapeOf(sk, c)) for (const p of [x.a, x.b, x.c].filter(Boolean)) { xs.push(p[0]); ys.push(p[1]); } return (Math.max(...xs) - Math.min(...xs) + 1) * (Math.max(...ys) - Math.min(...ys) + 1); };
+    const moveA = area(cA) <= area(cB); const k = val - g.d;
+    const M = moveA ? cA : cB; const dv = moveA ? [g.uA[0] * k, g.uA[1] * k] : [-g.uA[0] * k, -g.uA[1] * k];
+    if (this.shapeOf(sk, M).some((x) => x.lock)) { this.toast('Part of this shape is locked'); return; }
+    this.withSolve(sk, () => {
+      this.moveComp(sk, M, dv);
+      const g2 = this.pairGeom(cA, cB);
+      sk.rules = (sk.rules || []).filter((r) => !(r.t === 'dd' && ((r.refs[0] === cA.id && r.refs[1] === cB.id) || (r.refs[0] === cB.id && r.refs[1] === cA.id))));
+      sk.rules.push({ id: this.newId('k'), t: 'dd', refs: [cA.id, cB.id], v: g2.v });
+    }, [moveA ? cB.id : cA.id, M.id]);
+  };
   P.renderRelDim = function () {
     const cs = this.sel.filter((s) => s.kind === 'curve'), es = this.sel.filter((s) => s.kind === 'edge' && s.edge && s.edge.kind === 'line');
+    if (cs.length === 2 && !es.length && cs[0].skId === cs[1].skId) {
+      const sk = this.sk(cs[0].skId); const A = sk && sk.curves.find((x) => x.id === cs[0].cid), B = sk && sk.curves.find((x) => x.id === cs[1].cid);
+      if (!A || !B || ![A, B].every((c) => c.t === 'line' || c.t === 'circle' || c.t === 'arc')) return;
+      if (this.shapeOf(sk, A).includes(B)) return; // אותה צורה — יש כבר מידות משלה
+      const g = this.pairGeom(A, B); if (!g || g.d < 1e-6) return;
+      this.dimLine(sk.frame, g.F, g.P, 'dm:', 'pair', fmt(g.d) + ' mm', () => this.numpad('Distance', g.d, 'mm', (v) => this.editPair(sk, A, B, v)), 1, true);
+      return;
+    }
     if (cs.length !== 1 || es.length !== 1) return;
     const sk = this.sk(cs[0].skId); const c = sk && sk.curves.find((x) => x.id === cs[0].cid); if (!c) return;
     const f = sk.frame; const e = es[0].edge; const ea = toLocal(f, e.a), eb = toLocal(f, e.b);

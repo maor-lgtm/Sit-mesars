@@ -166,6 +166,7 @@ export function installCons(P) {
         else if (r.t === 'rad') place(r.refs[0], r, 'R ' + fmt(r.v), 'dim');
         else if (r.t === 'coin' || r.t === 'mid') place(r.refs[r.t === 'mid' ? 0 : 1].split(':')[0], r, GLYPH[r.t]);
         else if (r.t === 'sym') place(r.refs[2], r, GLYPH.sym);
+        else if (r.t === 'dd') place(r.refs[0], r, '↔ ' + fmt(Math.abs(r.v)) + ' mm', 'dim');
         else if (r.t === 'at') place(r.refs[0].split(':')[0], r, '⚓', 'body');
         else if (r.t === 'bd') place(r.refs[0], r, '⚓ ' + fmt(Math.abs(r.v)) + ' mm', 'dim body');
         else for (const id of r.refs) place(id.split(':')[0], r, GLYPH[r.t]);
@@ -178,6 +179,7 @@ export function installCons(P) {
     const items = [];
     if (rule.t === 'lock') items.push({ label: 'Unlock', fn: () => { this.pushUndo(); const c = sk.curves.find((x) => x.id === rule.refs[0]); if (c) c.lock = false; this.changed(); } });
     else {
+      if (rule.t === 'dd') items.push({ label: 'Edit distance', fn: () => { const A = sk.curves.find((x) => x.id === rule.refs[0]), B = sk.curves.find((x) => x.id === rule.refs[1]); if (A && B) this.numpad('Distance', Math.abs(rule.v), 'mm', (v) => this.editPair(sk, A, B, v)); } });
       if (rule.t === 'bd') items.push({ label: 'Edit distance from body', fn: () => this.numpad('Distance from edge', Math.abs(rule.v), 'mm', (v) => { if (v >= 0) this.withSolve(sk, () => { const nv = (rule.v < 0 ? -1 : 1) * v; const c = sk.curves.find((x) => x.id === rule.refs[0]); const P2 = this.bdPoint(sk, rule); let dv; if (rule.lb) { const dx = rule.lb[0] - rule.la[0], dy = rule.lb[1] - rule.la[1], n = Math.hypot(dx, dy) || 1, k = nv - this.bdSigned(rule, P2); dv = [-dy / n * k, dx / n * k]; } else { const d = Math.hypot(P2[0] - rule.la[0], P2[1] - rule.la[1]) || 1, k = (v - d) / d; dv = [(P2[0] - rule.la[0]) * k, (P2[1] - rule.la[1]) * k]; } if (c) this.moveComp(sk, c, dv); rule.v = nv; }, [rule.refs[0]]); }) });
       if (rule.t === 'len' || rule.t === 'rad') items.push({ label: 'Edit value', fn: () => this.numpad(rule.t === 'len' ? 'Length' : 'Radius', rule.v, 'mm', (v) => { if (v > 0) this.withSolve(sk, () => { rule.v = v; }, []); }) });
       items.push({ label: 'Delete constraint', danger: true, fn: () => { this.pushUndo(); sk.rules = sk.rules.filter((r) => r !== rule); this.changed(); } });
