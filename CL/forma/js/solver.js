@@ -59,6 +59,14 @@ function residuals(rule, X, A) {
     case 'len': return [hyp(...dir(L(0))) - rule.v];
     case 'rad': return [L(0).r - rule.v];
     case 'coin': { const p = pt(X, R[0]), q = pt(X, R[1]); return [p[0] - q[0], p[1] - q[1]]; }
+    // אילוצים מול גוף: נקודה על נקודה קבועה (מוטלת מהגוף), ומרחק מצלע של גוף
+    case 'at': { const p = pt(X, R[0]); return [p[0] - rule.p[0], p[1] - rule.p[1]]; }
+    case 'bd': {
+      const g = L(0); const P = g.a ? [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2] : g.c;
+      if (!rule.lb) return [hyp(P[0] - rule.la[0], P[1] - rule.la[1]) - Math.abs(rule.v)];
+      const dx = rule.lb[0] - rule.la[0], dy = rule.lb[1] - rule.la[1], n = hyp(dx, dy) || 1;
+      return [((P[0] - rule.la[0]) * -dy + (P[1] - rule.la[1]) * dx) / n - rule.v];
+    }
     case 'mid': { const g = L(0); const q = pt(X, R[1]); return [(g.a[0] + g.b[0]) / 2 - q[0], (g.a[1] + g.b[1]) / 2 - q[1]]; }
     case 'conc': { const a = L(0), b = L(1); return [a.c[0] - b.c[0], a.c[1] - b.c[1]]; }
     case 'tan': {

@@ -277,7 +277,7 @@ class App {
   snapshot() { return { bodies: this.doc.bodies.map((b) => ({ ...b })), sketches: JSON.stringify(this.doc.sketches), nid: this.doc.nid }; }
   restore(s) { this.doc.bodies = s.bodies.map((b) => ({ ...b })); this.doc.sketches = JSON.parse(s.sketches); this.doc.nid = Math.max(this.doc.nid, s.nid); }
   pushUndo() { this.undoStack.push(this.snapshot()); if (this.undoStack.length > 60) this.undoStack.shift(); this.redoStack = []; }
-  changed() { this.refreshAll(); this.scheduleSave(); }
+  changed() { try { this.syncBodyRules(); } catch (e) { console.warn(e); } this.refreshAll(); this.scheduleSave(); }
   undo() {
     if (this.draw) { this.endDraw(); return; }
     if (this.op) { this.cancelOp(); return; }

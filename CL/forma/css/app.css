@@ -258,3 +258,4 @@ svg { display: block; }
 .vbtn svg { width: 20px; height: 20px; }
 #toolbar.vizbar { width: auto; grid-template-columns: 1fr; }
 #toolbar.vizbar .tool.wide { grid-column: auto; white-space: nowrap; padding-right: 14px; }
+.rbadge.body { background: #eef3ff; color: #2446c9; border-color: rgba(61,107,255,.35); }

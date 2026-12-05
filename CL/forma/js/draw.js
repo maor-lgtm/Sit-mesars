@@ -3,6 +3,7 @@ import { v3 } from './geo.js';
 import { GROUND, toWorld, toLocal, frameFor, sameFrame, curvePts, arc3, arcEnds } from './kernel.js';
 import { THREE } from './scene.js';
 import { fmt } from './app.js';
+import { solveSketch } from './solver.js';
 
 const SK_NAMES = (doc) => { let n = 1; while (doc.sketches.some((s) => s.name === 'Sketch ' + n)) n++; return 'Sketch ' + n; };
 const d2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -392,36 +393,93 @@ export function installDraw(P) {
     const d = d2(F, P); if (d < 1e-6) return;
     this.dimLine(f, F, P, 'dm:', 'rel', fmt(d) + ' mm', () => this.numpad('Distance from edge', d, 'mm', (v) => {
       if (!(v >= 0)) return; const k = (v - d) / d; this.moveShape(sk, c, [(P[0] - F[0]) * k, (P[1] - F[1]) * k]);
+      if (c.t === 'line' || c.t === 'circle' || c.t === 'arc') this.addBodyRule(sk, { t: 'bd', refs: [c.id], bid: es[0].bodyId, w: el < 1e-6 ? [e.a] : [e.a, e.b] });
     }), 1, true);
   };
   // Coincident בין עקומה בסקיצה לצלע של גוף: הצורה כולה זזה כך שהנקודה הקרובה יושבת על פינת הגוף
   // (עיגול/קשת מול צלע עגולה = מרכז על מרכז)
-  P.coinBody = function (sk, c, edge) {
+  P.coinBody = function (sk, c, edge, bodyId) {
     const f = sk.frame; const L = (p) => { const q = toLocal(f, p); return [q[0], q[1]]; };
     const round = c.t === 'circle' || c.t === 'arc';
     let A, B;
-    if (edge.kind !== 'line' && round) { A = [c.c]; B = [L(edge.c)]; }
+    let BW;
+    if (edge.kind !== 'line' && round) { A = [c.c]; BW = [edge.c]; }
     else {
       A = c.t === 'line' ? [c.a, c.b] : c.t === 'arc' ? [c.c, ...arcEnds(c)] : c.t === 'circle' ? [c.c] : c.pts ? [c.pts[0], c.pts[c.pts.length - 1]] : [];
-      B = edge.kind === 'line' ? [L(edge.a), L(edge.b)] : [L(edge.c)];
+      BW = edge.kind === 'line' ? [edge.a, edge.b] : [edge.c];
     }
-    let best = null; for (const p of A) for (const q of B) { const d = d2(p, q); if (!best || d < best.d) best = { d, p, q }; }
+    B = BW.map(L);
+    let best = null; for (const p of A) for (let j = 0; j < B.length; j++) { const q = B[j]; const d = d2(p, q); if (!best || d < best.d) best = { d, p: [...p], q, w: BW[j] }; }
     if (!best) return;
-    if (best.d < 1e-6) { this.toast('Already coincident'); return; }
-    this.moveShape(sk, c, [best.q[0] - best.p[0], best.q[1] - best.p[1]]); this.toast('Coincident to body');
+    const ref = this.ptRef(c, best.p);
+    if (best.d >= 1e-6) this.moveShape(sk, c, [best.q[0] - best.p[0], best.q[1] - best.p[1]]);
+    // אילוץ קבוע: הנקודה נשארת על פינת/מרכז הגוף גם כשהגוף זז או משתנה
+    if (ref && bodyId) this.addBodyRule(sk, { t: 'at', refs: [ref], bid: bodyId, w: [best.w], ak: edge.kind !== 'line' && round ? 'c' : 'v' });
+    this.toast('Coincident to body');
   };
-  // הזזה קשיחה של כל העקומות המחוברות (שחולקות קצוות) לעקומה c
+  P.ptRef = function (c, p) {
+    const same = (q) => q && d2(q, p) < 1e-9;
+    if (c.t === 'line') return same(c.a) ? c.id + ':a' : same(c.b) ? c.id + ':b' : null;
+    if (c.t === 'circle') return c.id + ':c';
+    if (c.t === 'arc') { if (same(c.c)) return c.id + ':c'; const [a, b] = arcEnds(c); return same(a) ? c.id + ':s' : same(b) ? c.id + ':e' : null; }
+    return null;
+  };
+  // ---------- אילוצים מול גופים ----------
+  const bbOf = (mf) => { const b = mf.boundingBox(); return [...b.min, ...b.max]; };
+  P.addBodyRule = function (sk, r) {
+    const b = this.body(r.bid); if (!b) return;
+    sk.rules = (sk.rules || []).filter((x) => !(x.t === r.t && x.refs[0] === r.refs[0]));
+    r.id = this.newId('k'); r.bb = bbOf(b.mf); this.bodyRuleLocals(sk, r);
+    if (r.t === 'bd') { const g = this.bdPoint(sk, r); r.v = r.lb ? this.bdSigned(r, g) : Math.hypot(g[0] - r.la[0], g[1] - r.la[1]); }
+    sk.rules.push(r); solveSketch(sk, [r.refs[0].split(':')[0]]); this.changed();
+  };
+  P.bodyRuleLocals = function (sk, r) {
+    const L = (w) => { const q = toLocal(sk.frame, w); return [q[0], q[1]]; };
+    if (r.t === 'at') r.p = L(r.w[0]); else { r.la = L(r.w[0]); r.lb = r.w[1] ? L(r.w[1]) : null; if (r.lb && Math.hypot(r.lb[0] - r.la[0], r.lb[1] - r.la[1]) < 1e-6) r.lb = null; }
+  };
+  P.bdPoint = function (sk, r) { const c = sk.curves.find((x) => x.id === r.refs[0]); return !c ? [0, 0] : c.t === 'line' ? [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2] : c.c; };
+  P.bdSigned = function (r, P) { const dx = r.lb[0] - r.la[0], dy = r.lb[1] - r.la[1], n = Math.hypot(dx, dy) || 1; return ((P[0] - r.la[0]) * -dy + (P[1] - r.la[1]) * dx) / n; };
+  // אחרי כל שינוי בגופים: הנקודות שהסקיצה קשורה אליהן זזות עם הגוף, והצורה זזה איתן
+  P.syncBodyRules = function () {
+    for (const sk of this.doc.sketches) {
+      let touched = false;
+      for (const r of sk.rules || []) {
+        if (!r.bid || !r.w) continue; const b = this.body(r.bid); if (!b) continue;
+        const bb = bbOf(b.mf); if (r.bb && bb.every((v, i) => Math.abs(v - r.bb[i]) < 1e-7)) continue;
+        const sz = (q) => [q[3] - q[0], q[4] - q[1], q[5] - q[2]];
+        let W;
+        if (r.bb && sz(bb).every((v, i) => Math.abs(v - sz(r.bb)[i]) < 1e-6)) { const dv = [bb[0] - r.bb[0], bb[1] - r.bb[1], bb[2] - r.bb[2]]; W = r.w.map((w) => w.map((x, i) => x + dv[i])); }
+        else if (r.ak === 'c') W = r.w;
+        else { const m = b.mf.getMesh(); const np = m.numProp, vp = m.vertProperties; W = r.w.map((w) => { let bp = w, bd = Infinity; for (let i = 0; i < vp.length; i += np) { const d = (vp[i] - w[0]) ** 2 + (vp[i + 1] - w[1]) ** 2 + (vp[i + 2] - w[2]) ** 2; if (d < bd) { bd = d; bp = [vp[i], vp[i + 1], vp[i + 2]]; } } return bp; }); }
+        r.w = W; r.bb = bb; const c = sk.curves.find((x) => x.id === r.refs[0].split(':')[0]); if (!c) continue;
+        const oldP = r.p, oldLa = r.la, oldLb = r.lb; this.bodyRuleLocals(sk, r);
+        let dv = null;
+        if (r.t === 'at' && oldP) dv = [r.p[0] - oldP[0], r.p[1] - oldP[1]];
+        if (r.t === 'bd') { const P2 = this.bdPoint(sk, r); if (r.lb) { const cur = this.bdSigned(r, P2); const dx = r.lb[0] - r.la[0], dy = r.lb[1] - r.la[1], n = Math.hypot(dx, dy) || 1; const k = r.v - cur; dv = [-dy / n * k, dx / n * k]; } else if (oldLa) dv = [r.la[0] - oldLa[0], r.la[1] - oldLa[1]]; }
+        if (dv && Math.hypot(dv[0], dv[1]) > 1e-9) this.moveComp(sk, c, dv);
+        touched = true;
+      }
+      if (touched) solveSketch(sk, []);
+    }
+  };
   P.moveShape = function (sk, c, dv) {
+    if (this.shapeOf(sk, c).some((x) => x.lock)) { this.toast('Part of this shape is locked'); return; }
+    this.pushUndo(); this.moveComp(sk, c, dv); this.changed();
+  };
+  // כל העקומות המחוברות (שחולקות קצוות) לעקומה c
+  P.shapeOf = function (sk, c) {
     const ends = (x) => (x.t === 'line' ? [x.a, x.b] : x.t === 'arc' ? arcEnds(x) : x.pts ? [x.pts[0], x.pts[x.pts.length - 1]] : []);
     const K = (p) => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4);
     const comp = new Set([c]); let grew = true;
     while (grew) { grew = false; const keys = new Set([...comp].flatMap((x) => ends(x).map(K))); for (const x of sk.curves) if (!comp.has(x) && ends(x).some((p) => keys.has(K(p)))) { comp.add(x); grew = true; } }
-    if ([...comp].some((x) => x.lock)) { this.toast('Part of this shape is locked'); return; }
-    this.pushUndo();
+    return [...comp];
+  };
+  // הזזה קשיחה של הצורה (בלי undo)
+  P.moveComp = function (sk, c, dv) {
+    const comp = this.shapeOf(sk, c);
     const done = new Set(); const mv = (p) => { if (done.has(p)) return; done.add(p); p[0] += dv[0]; p[1] += dv[1]; }; // מערכים משותפים זזים פעם אחת
     for (const x of comp) { if (x.a) mv(x.a); if (x.b) mv(x.b); if (x.c) mv(x.c); if (x.pts) x.pts.forEach(mv); }
     if (sk.groups) for (const g of Object.values(sk.groups)) if (g.c && [...comp].some((x) => x.g && sk.groups[x.g] === g)) mv(g.c);
-    this.changed();
   };
   P.movePt = function (sk, from, to, skip) {
     const tol = 1e-6 * (1 + Math.abs(from[0]) + Math.abs(from[1]));
