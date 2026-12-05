@@ -54,7 +54,7 @@ export function installCons(P) {
       { k: 'parallel', label: 'Parallel', ok: n >= 2 && all(isLine) },
       { k: 'perpendicular', label: 'Perpendicular', ok: n === 2 && all(isLine) },
       { k: 'tangent', label: 'Tangent', ok: n === 2 && rounds.length >= 1 },
-      { k: 'coincident', label: 'Coincident', ok: n === 2 },
+      { k: 'coincident', label: 'Coincident', ok: n === 2 || (n === 1 && this.selBodyEdge()) },
       { k: 'midpoint', label: 'Midpoint', ok: n === 2 && lines.length >= 1 },
       { k: 'concentric', label: 'Concentric', ok: n === 2 && all(isRound) },
       { k: 'hv', label: 'Horizontal/Vertical', ok: n >= 1 && all(isLine) },
@@ -82,7 +82,7 @@ export function installCons(P) {
     }
   };
   P.consHint = function (k) {
-    return ({ parallel: 'Select two or more lines', perpendicular: 'Select two lines', tangent: 'Select a line and a circle/arc, or two circles', coincident: 'Select two curves', midpoint: 'Select a line and another curve', concentric: 'Select two circles or arcs', hv: 'Select one or more lines', equal: 'Select two or more lines, or circles/arcs', symmetry: 'Select two curves, then the symmetry line', disconnect: 'Select curves', lock: 'Select curves', construction: 'Select curves' })[k];
+    return ({ parallel: 'Select two or more lines', perpendicular: 'Select two lines', tangent: 'Select a line and a circle/arc, or two circles', coincident: 'Select two curves, or a curve and a body edge', midpoint: 'Select a line and another curve', concentric: 'Select two circles or arcs', hv: 'Select one or more lines', equal: 'Select two or more lines, or circles/arcs', symmetry: 'Select two curves, then the symmetry line', disconnect: 'Select curves', lock: 'Select curves', construction: 'Select curves' })[k];
   };
 
   // ---------- אילוצים קבועים (נשמרים ב-sk.rules ונפתרים בכל עריכה) ----------
@@ -121,9 +121,12 @@ export function installCons(P) {
     return R.map((r) => initRule(sk, r));
   };
 
+  // צלע של גוף שנבחרה יחד עם עקומה (ל-Coincident מול הגוף)
+  P.selBodyEdge = function () { const es = this.sel.filter((s) => s.kind === 'edge' && s.edge); return es.length === 1 ? es[0].edge : null; };
   P.applyCons = function (k) {
     const list = this.selCurves(); if (!list.length) return;
     const sk = list[0].sk; const cs = list.map((x) => x.c);
+    if (k === 'coincident' && cs.length === 1 && this.selBodyEdge()) { this.coinBody(sk, cs[0], this.selBodyEdge()); return; }
     if (k === 'construction') { this.toggleConstruction(); return; }
     if (k === 'lock') { this.pushUndo(); const v = !cs.every((c) => c.lock); cs.forEach((c) => { c.lock = v; }); this.toast(v ? 'Locked' : 'Unlocked'); this.changed(); return; }
     if (k === 'disconnect') {

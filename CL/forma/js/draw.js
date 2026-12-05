@@ -64,6 +64,11 @@ export function installDraw(P) {
         if (Math.abs(A[2]) < eps && Math.abs(B[2]) < eps) lines.push([[A[0], A[1]], [B[0], B[1]]]);
         for (const Q of [A, B]) { if (Math.abs(Q[2]) > eps) continue; const k = Math.round(Q[0] * 1000) + ',' + Math.round(Q[1] * 1000); if (seen.has(k)) continue; seen.add(k); add([Q[0], Q[1]], 'vertex'); }
       }
+      // פינות של הגוף שלא על המישור — מוטלות עליו (כמו מבט ישר), כדי שאפשר להתחיל/לסיים ציור בדיוק מול פינה
+      if (s.length / 6 < 1500) for (let i = 0; i < s.length / 3; i++) {
+        const Q = toLocal(frame, [s[i * 3], s[i * 3 + 1], s[i * 3 + 2]]); if (Math.abs(Q[2]) <= eps) continue;
+        const k = Math.round(Q[0] * 1000) + ',' + Math.round(Q[1] * 1000); if (seen.has(k)) continue; seen.add(k); add([Q[0], Q[1]], 'vertex');
+      }
     }
     return { pts, lines };
   };
@@ -388,6 +393,22 @@ export function installDraw(P) {
     this.dimLine(f, F, P, 'dm:', 'rel', fmt(d) + ' mm', () => this.numpad('Distance from edge', d, 'mm', (v) => {
       if (!(v >= 0)) return; const k = (v - d) / d; this.moveShape(sk, c, [(P[0] - F[0]) * k, (P[1] - F[1]) * k]);
     }), 1, true);
+  };
+  // Coincident בין עקומה בסקיצה לצלע של גוף: הצורה כולה זזה כך שהנקודה הקרובה יושבת על פינת הגוף
+  // (עיגול/קשת מול צלע עגולה = מרכז על מרכז)
+  P.coinBody = function (sk, c, edge) {
+    const f = sk.frame; const L = (p) => { const q = toLocal(f, p); return [q[0], q[1]]; };
+    const round = c.t === 'circle' || c.t === 'arc';
+    let A, B;
+    if (edge.kind !== 'line' && round) { A = [c.c]; B = [L(edge.c)]; }
+    else {
+      A = c.t === 'line' ? [c.a, c.b] : c.t === 'arc' ? [c.c, ...arcEnds(c)] : c.t === 'circle' ? [c.c] : c.pts ? [c.pts[0], c.pts[c.pts.length - 1]] : [];
+      B = edge.kind === 'line' ? [L(edge.a), L(edge.b)] : [L(edge.c)];
+    }
+    let best = null; for (const p of A) for (const q of B) { const d = d2(p, q); if (!best || d < best.d) best = { d, p, q }; }
+    if (!best) return;
+    if (best.d < 1e-6) { this.toast('Already coincident'); return; }
+    this.moveShape(sk, c, [best.q[0] - best.p[0], best.q[1] - best.p[1]]); this.toast('Coincident to body');
   };
   // הזזה קשיחה של כל העקומות המחוברות (שחולקות קצוות) לעקומה c
   P.moveShape = function (sk, c, dv) {
