@@ -4,6 +4,7 @@ import { LineSegments2 } from '../lib/addons/LineSegments2.js';
 import { LineSegmentsGeometry } from '../lib/addons/LineSegmentsGeometry.js';
 import { LineMaterial } from '../lib/addons/LineMaterial.js';
 import { RoomEnvironment } from '../lib/addons/RoomEnvironment.js';
+import { MAT, ENV } from './materials.js';
 import { v3, analyzeFaces } from './geo.js';
 import { toWorld, curvePts, triangulateLoops, pointInLoops } from './kernel.js';
 
@@ -30,6 +31,7 @@ export class Scene3D {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.95;
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7385, 0.35));
     const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-0.5, 0.8, 1.2); this.camera.add(key);
+    this.keyLight = key; this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.VSMShadowMap;
     const fill = new THREE.DirectionalLight(0xe3ecff, 0.35); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
     this.groups = {};
     for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
@@ -199,7 +201,7 @@ export class Scene3D {
       if (b.hidden) continue;
       const bv = this.buildBody(b); this.bodyViews.set(b.id, bv); this.groups.bodies.add(bv.group);
     }
-    this._silKey = null; this.needs = true;
+    this._silKey = null; this.needs = true; if (this.vizOn) this.updateShadow();
   }
   buildBody(b) {
     const mesh = b.mf.getMesh(); const np = mesh.numProp, vp = mesh.vertProperties, nv = vp.length / np;
@@ -210,25 +212,91 @@ export class Scene3D {
     for (let t = 0; t < nt; t++) { const f = info.triFace[t]; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; const key = vi * 100000 + f; let a = vn.get(key); if (!a) { a = [0, 0, 0]; vn.set(key, a); } const n = info.triN[t], w = info.triA[t]; a[0] += n[0] * w; a[1] += n[1] * w; a[2] += n[2] * w; } }
     for (let t = 0; t < nt; t++) { const f = info.triFace[t]; const planar = info.faces[f].planar; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; P.set([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]], t * 9 + k * 3); N.set(planar ? info.triN[t] : v3.norm(vn.get(vi * 100000 + f)), t * 9 + k * 3); } }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.computeBoundingBox(); geo.computeBoundingSphere();
-    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.color || C.body), metalness: 0.15, roughness: 0.5, envMapIntensity: 0.55, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 });
+    const mat = this.bodyMaterial(b);
     if (!b.ghost) this.applyMode(mat);
-    const m = new THREE.Mesh(geo, mat); m.userData.bodyId = b.id;
+    const m = new THREE.Mesh(geo, mat); m.userData.bodyId = b.id; m.castShadow = true;
     const group = new THREE.Group(); group.add(m);
-    group.add(this.segs(info.edges, C.edge, 1.3, {}));
+    const ed = this.segs(info.edges, C.edge, 1.3, {}); ed.userData.edges = true; ed.visible = !this.vizOn; group.add(ed);
     return { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id };
+  }
+  // חומר הגוף: ברירת מחדל, או חומר מהספרייה (b.mat) בצבע הגוף
+  bodyMaterial(b) {
+    const base = { color: new THREE.Color(b.color || C.body), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 };
+    const md = !b.ghost && b.mat && MAT[b.mat];
+    if (!md) return new THREE.MeshStandardMaterial({ ...base, metalness: 0.15, roughness: 0.5, envMapIntensity: 0.55 });
+    const p = { ...md.p }; const ei = p.envMapIntensity ?? 1; delete p.envMapIntensity;
+    const mat = new THREE.MeshPhysicalMaterial({ ...base, ...p, envMapIntensity: ei * (this.vizEnv ? this.vizEnv.env : 0.8) });
+    mat.userData.envI = ei;
+    // זכוכית: שקיפות אמיתית (transmission) לא רואה את רקע ה-CSS, לכן שקיפות רגילה + השתקפויות חזקות
+    if (p.transmission) { mat.transmission = 0; mat.userData.op = 1 - 0.8 * p.transmission + p.roughness * 0.9; mat.specularIntensity = 1; mat.userData.glass = true; }
+    return mat;
+  }
+  // מצב Visualization: בלי רשת/סקיצות/צלעות, רקע וסביבה לבחירה, צל רך על הרצפה
+  // סביבת סטודיו פרוצדורלית: כיפה עם מעבר צבע + סופטבוקסים בהירים שנותנים השתקפויות חדות במתכות ובפלסטיק מבריק
+  studioEnv(e) {
+    this._envCache = this._envCache || new Map(); if (this._envCache.has(e.id)) return this._envCache.get(e.id);
+    const sc = new THREE.Scene(); const [top, mid, bot] = e.dome || ['#ffffff', '#d9dade', '#55575d'];
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(50, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false,
+      uniforms: { a: { value: new THREE.Color(top) }, b: { value: new THREE.Color(mid) }, c: { value: new THREE.Color(bot) } },
+      vertexShader: 'varying vec3 vp; void main(){ vp = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: 'uniform vec3 a; uniform vec3 b; uniform vec3 c; varying vec3 vp; void main(){ float t = normalize(vp).z; vec3 col = t > 0.0 ? mix(b, a, smoothstep(0.0, 0.8, t)) : mix(b, c, smoothstep(0.0, 0.35, -t)); gl_FragColor = vec4(col, 1.0); }' }));
+    sc.add(dome);
+    const box = (w, hh, x, y, z, k) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, hh), new THREE.MeshBasicMaterial({ color: new THREE.Color(e.light || 0xffffff).multiplyScalar(k), side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); sc.add(m); };
+    box(30, 14, 0, 0, 40, 3.2);      // תקרה
+    box(10, 40, -36, -18, 4, 4.5);   // שמאל-קדימה (יורד מתחת לאופק כדי שגם דפנות אנכיות יקבלו השתקפות)
+    box(8, 36, 34, -10, 0, 2.6);     // ימין
+    box(40, 4, 0, -40, -10, 1.6);    // פס נמוך מלפנים
+    box(36, 3, 0, 38, 16, 2.2);      // פס אחורי
+    box(4, 18, 20, 32, 8, 2);        // פס צד
+    const pm = new THREE.PMREMGenerator(this.renderer); const tex = pm.fromScene(sc, 0.02, 0.1, 100).texture; pm.dispose();
+    this._envCache.set(e.id, tex); return tex;
+  }
+  setViz(on, envId = 'studio') {
+    this.vizOn = !!on; const e = this.vizEnv = on ? ENV[envId] || ENV.studio : null;
+    if (!this._roomEnv) this._roomEnv = this.scene.environment;
+    try { this.scene.environment = e ? this.studioEnv(e) : this._roomEnv; } catch (er) { console.warn(er); }
+    // צבעים נאמנים יותר במצב Visualization (ACES מדהה אדום)
+    this.renderer.toneMapping = e && THREE.NeutralToneMapping !== undefined ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
+    this.groups.grid.visible = !on; this.groups.sketches.visible = !on; this.groups.dims.visible = !on;
+    this.el.style.background = e ? e.bg : '';
+    this.renderer.toneMappingExposure = e ? 0.95 * e.exp : 0.95;
+    this.keyLight.color.set(e && e.tint ? e.tint : 0xffffff);
+    for (const bv of this.bodyViews.values()) {
+      for (const ch of bv.group.children) if (ch.userData.edges) ch.visible = !on;
+      if (bv.silh) bv.silh.visible = !on;
+      const m = bv.mesh.material; if (m.userData.envI !== undefined) m.envMapIntensity = m.userData.envI * (e ? e.env : 0.8);
+    }
+    this.updateShadow(); this.needs = true;
+  }
+  // אור עליון קבוע שמטיל צל על משטח שקוף מתחת לגופים
+  updateShadow() {
+    if (!this.shadowRig) {
+      const L = new THREE.DirectionalLight(0xffffff, 0.9); L.castShadow = true; L.shadow.mapSize.set(1024, 1024); L.shadow.radius = 14; L.shadow.blurSamples = 20; L.shadow.bias = -0.0008;
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.22 })); plane.receiveShadow = true; plane.renderOrder = -1;
+      this.shadowRig = { L, plane }; this.scene.add(L, L.target, plane);
+    }
+    const { L, plane } = this.shadowRig; const box = new THREE.Box3();
+    for (const bv of this.bodyViews.values()) box.expandByObject(bv.mesh);
+    const on = this.vizOn && !box.isEmpty(); L.visible = plane.visible = on; if (!on) return;
+    const c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3()); const R = Math.max(sz.x, sz.y, sz.z, 1);
+    plane.position.set(c.x, c.y, box.min.z - R * 0.002); plane.scale.set(R * 8, R * 8, 1);
+    L.target.position.copy(c); L.position.set(c.x + R * 0.15, c.y + R * 0.3, c.z + R * 3);
+    const sc = L.shadow.camera; sc.left = sc.bottom = -R * 1.6; sc.right = sc.top = R * 1.6; sc.near = 0.1; sc.far = R * 8; sc.updateProjectionMatrix();
   }
   // מצבי תצוגה: shaded / wire / xray
   applyMode(mat) {
     const m = this.displayMode || 'shaded';
-    mat.colorWrite = m !== 'wire'; mat.depthWrite = m === 'shaded'; mat.transparent = m === 'xray'; mat.opacity = m === 'xray' ? 0.28 : 1; mat.needsUpdate = true;
+    const op = mat.userData.op ?? 1;
+    mat.colorWrite = m !== 'wire'; mat.depthWrite = m === 'shaded' && op >= 1; mat.transparent = m === 'xray' || op < 1; mat.opacity = m === 'xray' ? 0.28 : op; mat.needsUpdate = true;
   }
   setDisplayMode(m) { this.displayMode = m; for (const bv of this.bodyViews.values()) this.applyMode(bv.mesh.material); this.needs = true; }
   // צילום מסך של התצוגה (עם רקע)
   screenshot() {
     this.renderer.render(this.scene, this.camera);
     const src = this.canvas; const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; const ctx = c.getContext('2d');
-    const g = ctx.createRadialGradient(c.width / 2, c.height * 0.1, 0, c.width / 2, c.height * 0.1, Math.max(c.width, c.height));
-    g.addColorStop(0, '#f6f6f6'); g.addColorStop(0.55, '#e9e9ea'); g.addColorStop(1, '#dcdcde'); ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+    const e = this.vizEnv; const st = e ? e.shot : ['#f6f6f6', '#e9e9ea', '#dcdcde'];
+    const g = e && e.lin ? ctx.createLinearGradient(0, 0, 0, c.height) : ctx.createRadialGradient(c.width / 2, c.height * 0.1, 0, c.width / 2, c.height * 0.1, Math.max(c.width, c.height));
+    g.addColorStop(0, st[0]); g.addColorStop(0.55, st[1]); g.addColorStop(1, st[2]); ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
     ctx.drawImage(src, 0, 0); return c;
   }
   updateSilhouette() {
@@ -239,7 +307,7 @@ export class Scene3D {
       if (bv.silh) { bv.group.remove(bv.silh); this.disposeObj(bv.silh); bv.silh = null; }
       const se = bv.info.smoothE, Pp = bv.info.pos, N = bv.info.triN; const out = [];
       for (let i = 0; i < se.length; i += 4) { const n1 = N[se[i + 2]], n2 = N[se[i + 3]]; const s1 = n1[0] * d.x + n1[1] * d.y + n1[2] * d.z, s2 = n2[0] * d.x + n2[1] * d.y + n2[2] * d.z; if ((s1 < 0) !== (s2 < 0)) { const a = se[i], b = se[i + 1]; out.push(Pp[a * 3], Pp[a * 3 + 1], Pp[a * 3 + 2], Pp[b * 3], Pp[b * 3 + 1], Pp[b * 3 + 2]); } }
-      if (out.length) { bv.silh = this.segs(out, C.edge, 1.3, {}); bv.group.add(bv.silh); }
+      if (out.length) { bv.silh = this.segs(out, C.edge, 1.3, {}); bv.silh.visible = !this.vizOn; bv.group.add(bv.silh); }
     }
   }
   // ---------- סקיצות ----------
@@ -395,7 +463,7 @@ export class Scene3D {
     const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d');
     const src = this.canvas; const s = Math.max(w / src.width, h / src.height);
     ctx.drawImage(src, (w - src.width * s) / 2, (h - src.height * s) / 2, src.width * s, src.height * s);
-    this.groups.grid.visible = grid; for (const g of ['sketches', 'hl', 'draft', 'gizmo', 'preview']) this.groups[g].visible = true; this.needs = true;
+    this.groups.grid.visible = grid; for (const g of ['hl', 'draft', 'gizmo', 'preview']) this.groups[g].visible = true; this.groups.sketches.visible = !this.vizOn; this.needs = true;
     return c.toDataURL('image/png');
   }
 

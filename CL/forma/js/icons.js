@@ -38,6 +38,7 @@ export const I = {
   close: S('<path d="M6 6l12 12M18 6L6 18"/>', 'stroke-width="2.2"'),
   plus: S('<path d="M12 5v14M5 12h14"/>', 'stroke-width="2"'),
   body: S('<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>'),
+  viz: S('<circle cx="12" cy="12" r="8.5"/><path d="M8 9.5a5 5 0 0 1 4-2.2" stroke-width="2.2"/><ellipse cx="12" cy="17.5" rx="6" ry="1.2" fill="currentColor" fill-opacity=".2" stroke="none"/>'),
   sketch: S('<path d="M4 18L18 4l2 2L6 20H4z"/><path d="M14 8l2 2"/>'),
   construction: S('<path d="M4 20L20 4" stroke-dasharray="3 2.5"/>'),
   split: S('<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M12 3v18" stroke-dasharray="2 2"/>'),

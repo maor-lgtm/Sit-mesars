@@ -8,6 +8,7 @@ import { store } from './store.js';
 import { installDraw } from './draw.js';
 import { installOps } from './ops.js';
 import { installCons } from './constraints.js';
+import { installViz } from './viz.js';
 import { pruneRules } from './solver.js';
 import { VERSION } from './version.js';
 
@@ -71,7 +72,7 @@ class App {
       h('div', { id: 'toolbar' }), this.buildViewCube(), h('div', { id: 'rcol' }, h('div', { id: 'side' }), h('div', { id: 'cons' })),
       h('button', { id: 'normsk', onclick: () => this.normalToSketch() }, h('span', { html: I.normal }), 'Normal to Sketch'),
       h('div', { cls: 'pill', id: 'undo' }, h('button', { cls: 'ib', id: 'bUndo', title: 'Undo', html: I.undo, onclick: () => this.undo() }), h('button', { cls: 'ib', id: 'bRedo', title: 'Redo', html: I.redo, onclick: () => this.redo() })),
-      h('div', { id: 'ctx' }), h('div', { id: 'oppanel' }), h('div', { id: 'hint' }), h('div', { id: 'info' }), h('div', { id: 'items' }), h('div', { id: 'toast' }));
+      h('div', { id: 'ctx' }), h('div', { id: 'oppanel' }), h('div', { id: 'vizpanel' }), h('div', { id: 'hint' }), h('div', { id: 'info' }), h('div', { id: 'items' }), h('div', { id: 'toast' }));
     app.append(this.homeEl, this.ws);
     this.scene = new Scene3D(vp, $('#overlay'));
     this.bindScene();
@@ -83,7 +84,8 @@ class App {
   renderToolbar() {
     const tb = $('#toolbar'); tb.innerHTML = ''; const sm = !!this.sketchMode;
     const btn = (t, on, extra = '') => h('button', { cls: 'tool' + (on ? ' on' : '') + (t.wide ? ' wide' : '') + extra, title: t.label + (t.key ? ` (${t.key.toUpperCase()})` : ''), onclick: () => this.pickTool(t.k) }, h('span', { cls: 'ti', html: I[t.icon || t.k] }), h('span', { cls: 'tl' }, t.label));
-    tb.classList.toggle('sketching', sm);
+    tb.classList.toggle('sketching', sm); tb.classList.toggle('vizbar', !!this.vizMode);
+    if (this.vizMode) { tb.append(btn({ k: 'exitviz', icon: 'close', label: 'Exit Visualization', wide: true }, false, ' exit')); return; }
     if (sm) {
       tb.append(btn({ k: 'exitsketch', icon: 'close', label: 'Exit Sketching', wide: true }, false, ' exit'));
       const cur = this.draw ? this.draw.sk : this.lastSk && this.sk(this.lastSk.id);
@@ -92,7 +94,7 @@ class App {
     let sec = null;
     for (const t of TOOLS) {
       if (t.sec) { sec = t.sec; if (sm ? sec === 'Sketch' : sec !== 'Sketch') tb.append(h('div', { cls: 'tsec' }, t.sec)); if (!sm && sec === 'Model') { /* placeholder */ } continue; }
-      if (t.k === 'select') { if (!sm) { tb.append(btn(t, !this.tool && (!this.op || this.op.auto))); tb.append(btn({ k: 'sketchmode', icon: 'sketch', label: 'Sketch', wide: true }, false)); } continue; }
+      if (t.k === 'select') { if (!sm) { tb.append(btn(t, !this.tool && (!this.op || this.op.auto))); tb.append(btn({ k: 'sketchmode', icon: 'sketch', label: 'Sketch', wide: true }, false)); tb.append(btn({ k: 'viz', icon: 'viz', label: 'Visualize', wide: true }, false)); } continue; }
       if (sm ? sec !== 'Sketch' : sec === 'Sketch') continue;
       tb.append(btn(t, this.tool === t.k || (this.op && this.op.name === t.k && !this.op.auto)));
     }
@@ -185,6 +187,8 @@ class App {
     if (k === 'select') { this.cancelAll(); return; }
     if (k === 'sketchmode') { this.enterSketch(); return; }
     if (k === 'exitsketch') { this.exitSketch(); return; }
+    if (k === 'viz') { this.enterViz(); return; }
+    if (k === 'exitviz') { this.exitViz(); return; }
     if (SKETCH_TOOLS.includes(k) || k === 'skfillet' || k === 'offset') this.sketchMode = true;
     const t = TOOLS.find((x) => x.k === k);
     if (t.op) { this.endDraw(); this.tool = null; this.startOp(k); }
@@ -240,6 +244,7 @@ class App {
     try { this.openDoc(this.fromJSON(raw), false); } catch (e) { console.error(e); this.toast('Could not open this design'); }
   }
   openDoc(doc, fresh) {
+    if (this.vizMode) this.exitViz();
     this.doc = doc; this.sel = []; this.undoStack = []; this.redoStack = []; this.tool = null; this.op = null; this.draw = null; this.sketchMode = false; this.regCache.clear();
     this.homeEl.style.display = 'none'; this.ws.style.display = '';
     this.scene.resize();
@@ -252,9 +257,9 @@ class App {
   }
   toJSON() {
     const d = this.doc;
-    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mesh: packBody(b.mf) })) };
+    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, mesh: packBody(b.mf) })) };
   }
-  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mf: unpackBody(b.mesh) })) }; }
+  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, mf: unpackBody(b.mesh) })) }; }
   scheduleSave() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 900); }
   async saveNow(thumb) {
     clearTimeout(this._sv); if (!this.doc) return;
@@ -327,6 +332,7 @@ class App {
     this.renderToolbar(); this.renderCtx(); this.renderInfo(); this.renderDims(); this.renderCons(); this.renderSide(); this.updateNormBtn();
     if (this.itemsOpen) this.renderItems();
     if (this.op) this.renderOp();
+    if (this.vizMode) this.renderViz();
   }
   modelBox() {
     const b = new THREE.Box3();
@@ -499,7 +505,7 @@ class App {
   hideSel() { this.pushUndo(); for (const it of this.sel) { const b = this.body(it.bodyId); if (b) b.hidden = true; } this.sel = []; this.changed(); this.toast('Hidden — show it again from Items'); }
   duplicateBodies() {
     this.pushUndo();
-    for (const it of this.sel) { const b = this.body(it.bodyId); if (!b) continue; this.doc.bodies.push({ id: this.newId('b'), name: b.name + ' copy', mf: b.mf.translate([0, 0, 0]), color: b.color }); }
+    for (const it of this.sel) { const b = this.body(it.bodyId); if (!b) continue; this.doc.bodies.push({ id: this.newId('b'), name: b.name + ' copy', mf: b.mf.translate([0, 0, 0]), color: b.color, mat: b.mat }); }
     this.changed(); this.toast('Duplicated in place — use Move to place it');
   }
   toggleConstruction() {
@@ -643,10 +649,10 @@ class App {
   bindScene() {
     const S = this.scene; const H = S.handlers;
     H.tap = (ev) => this.onTap(ev);
-    H.hover = (ev) => { if (this.draw) this.drawHover(ev); else if (this.op && this.op.hover) this.op.hover(ev); else this.hover(ev); };
+    H.hover = (ev) => { if (this.vizMode) return; if (this.draw) this.drawHover(ev); else if (this.op && this.op.hover) this.op.hover(ev); else this.hover(ev); };
     H.leave = () => { this.hov = null; this._hk = ''; this.refreshHL(); };
     H.penDown = (ev) => { };
-    H.penDragStart = (ev) => this.onDragStart(ev);
+    H.penDragStart = (ev) => (this.vizMode ? null : this.onDragStart(ev));
     // חץ אקסטרוד/חיתוך/פילט נגרר רק בעיפרון — אצבע על החץ פשוט מסובבת את המבט
     H.touchGrab = (ev) => (this.gz && this.gz.kind === 'arrow' ? false : this.gizmoGrab(ev));
     H.penDrag = (ev) => { if (this.gzDrag) this.gizmoDrag(ev); else if (this.draw) this.drawMove(ev); };
@@ -663,6 +669,7 @@ class App {
   }
   onTap(ev) {
     this.closeMenu();
+    if (this.vizMode) { this.vizTap(ev); return; }
     // הקשה כפולה בכל מקום = יישור המבט לציר הקרוב (X / Y / Z)
     const now = ev.t || performance.now(); const lt = this._lastTap;
     let dbl = lt && now - lt.t < 420 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;
@@ -781,6 +788,7 @@ class App {
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); this.redo(); return; }
+    if (this.vizMode) { if (k === 'escape') { if (this.vizPick) { this.vizPick = null; this.renderViz(); } else this.exitViz(); } return; }
     if (k === 'escape') { if (this.draw) this.endDraw(); else if (this.op) this.cancelOp(); else if (this.sketchMode) { this.exitSketch(); return; } else if (this.tool) { this.tool = null; this.setHint(''); } else { this.sel = []; this.refreshSketches(); } this.refreshUI(); return; }
     if (k === 'enter' && this.op) { this.commitOp(); return; }
     if ((k === 'delete' || k === 'backspace') && this.sel.length && !this.op) { this.deleteSel(); return; }
@@ -842,6 +850,7 @@ function curveOnLoops(c, loops) {
 installDraw(App.prototype);
 installOps(App.prototype);
 installCons(App.prototype);
+installViz(App.prototype);
 export const app = new App();
 window.__app = app;
 app.start().catch((e) => { console.error(e); document.body.append(h('pre', { style: { padding: '20px', color: '#b00' } }, String(e.stack || e))); });
