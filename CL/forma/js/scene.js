@@ -121,7 +121,7 @@ export class Scene3D {
     }
     else { pitch = Math.max(-Q + 1e-5, Math.min(Q - 1e-5, Math.asin(Math.max(-1, Math.min(1, n[2]))))); yaw = Math.atan2(n[1], n[0]); }
     let c = null, h = null;
-    if (pts && pts.length) { const f = this.fitParams(boxOf(pts), yaw, pitch); c = f.c; h = f.h; }
+    if (pts && pts.length) { const f = this.fitParams(boxOf(pts), yaw, pitch); c = f.c; h = f.h * 1.75; } // מרווח נדיב: הפאה תופסת כ-40% מהמסך ולא ממלאת אותו
     if (minH && h) h = Math.max(h, minH);
     this.animateTo(yaw, pitch, c, h);
   }
