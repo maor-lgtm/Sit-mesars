@@ -251,7 +251,7 @@ export function installOps(P) {
       const L2 = d.dx * d.dx + d.dy * d.dy || 1; const tt = (((ev.sx - d.sx) * d.dx + (ev.sy - d.sy) * d.dy) / L2) * d.L;
       const inc = nice(this.scene.wpp * 4);
       if (g.kind === 'arrow') g.set(Math.round((d.v0 + tt / (g.k || 1)) / inc) * inc);
-      else { const i = +d.hd.key.slice(2); const nt = [...d.v0]; nt[i] = Math.round((d.v0[i] + tt) / inc) * inc; g.setT(nt); }
+      else { const i = +d.hd.key.slice(2); const sg = v3.dot(v3.sub(d.hd.b, d.hd.a), d.hd.d) < 0 ? -1 : 1; /* חץ שהתהפך כדי לפנות למצלמה */ const nt = [...d.v0]; nt[i] = Math.round((d.v0[i] + sg * tt) / inc) * inc; g.setT(nt); }
     }
     this.opChanged();
   };
