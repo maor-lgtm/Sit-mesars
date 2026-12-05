@@ -533,7 +533,7 @@ export function installDraw(P) {
     const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     const moves = corners.map((p) => [p, map(p)]).filter(([a, b]) => d2(a, b) > 0);
     // שני שלבים כדי לא לדרוס פינות
-    const tmp = moves.map(([a], i) => [a, [1e9 + i, 1e9 + i]]);
+    const tmp = moves.map(([a], i) => [a, [-7.7e5 - i * 1000, 7.7e5 + i * 1000]]); // נקודות זמניות רחוקות זו מזו (הסבולת של movePt יחסית לגודל)
     for (const [a, t] of tmp) this.movePt(sk, a, t);
     moves.forEach(([, b], i) => this.movePt(sk, tmp[i][1], b));
     const L = ls.find((l) => which === 'w' ? Math.abs(l.a[1] - l.b[1]) < 1e-9 : Math.abs(l.a[0] - l.b[0]) < 1e-9); if (L) this.setValRule(sk, 'len', L.id, v);
