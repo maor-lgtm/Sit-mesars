@@ -691,6 +691,8 @@ class App {
     }
     // במצב סקיצה העיפרון רק מצייר — הקשה כפולה בעיפרון לא מזיזה גוף ולא מיישרת מבט
     if (dbl && sketchMode && ev.type === 'pen') dbl = false;
+    // בזמן פילט/צ'מפר: הקשה כפולה על גוף = כל הצלעות של הגוף
+    if (dbl && this.op && this.op.selectBody) { const hit = this.pickAt(ev.sx, ev.sy, ['face']); if (hit && hit.bodyId) { this.op.selectBody(hit.bodyId); return; } }
     // אצבע: הקשה כפולה על פאה שטוחה = מבט ישר אליה (Normal To), בכל מצב
     if (dbl && ev.type === 'touch' && (!this.op || idleOp) && (!this.draw || freshDraw)) {
       const hit = this.pickAt(ev.sx, ev.sy, ['face']);

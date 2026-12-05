@@ -1,8 +1,8 @@
 // Forma — פעולות מידול: Extrude, Revolve, Fillet/Chamfer, Shell, Move/Rotate, Mirror, Pattern, בוליאנים, מדידה
-import { M, v3, meshOf, edgeTool } from './geo.js';
+import { M, v3, meshOf, edgeTool, edgeFromSegments } from './geo.js';
 import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, pointInLoops, curvePts, sameFrame } from './kernel.js';
 import { THREE, segDT } from './scene.js';
-import { $, h, fmt } from './app.js';
+import { $, h, fmt, edgePts } from './app.js';
 import { I } from './icons.js';
 
 const nice = (x) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, x)))); const m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
@@ -491,6 +491,35 @@ export function installOps(P) {
   P.op_chamfer = function () { return this.edgeOp('chamfer'); };
   // בחירת צלע: חץ אחד — גרירה החוצה = Fillet, גרירה פנימה = Chamfer
   P.op_edge = function () { return this.edgeOp('edge'); };
+  // כל הצלעות החדות של פאה (face !== null) או של גוף שלם — כפריטי בחירה
+  P.edgeItemsOf = function (bodyId, face) {
+    const bv = this.scene.bodyViews.get(bodyId); if (!bv) return [];
+    const s = bv.edges; const n = s.length / 6; const K = (x, y, z) => Math.round(x * 1e4) + ',' + Math.round(y * 1e4) + ',' + Math.round(z * 1e4);
+    let cand = [...Array(n).keys()];
+    if (face !== null && face !== undefined) {
+      const vs = new Set(); for (const t of bv.info.faces[face].tris) for (let k = 0; k < 3; k++) { const vi = bv.tris[t * 3 + k]; vs.add(K(bv.pos[vi * 3], bv.pos[vi * 3 + 1], bv.pos[vi * 3 + 2])); }
+      cand = cand.filter((i) => vs.has(K(s[i * 6], s[i * 6 + 1], s[i * 6 + 2])) && vs.has(K(s[i * 6 + 3], s[i * 6 + 4], s[i * 6 + 5])));
+    }
+    const onEdge = (p, e) => {
+      if (e.kind === 'line') { const d = v3.sub(e.b, e.a), L = v3.len(d) || 1, u = v3.mul(d, 1 / L), q = v3.sub(p, e.a), t = v3.dot(q, u); return t > -1e-4 && t < L + 1e-4 && v3.len(v3.sub(q, v3.mul(u, t))) < 1e-4 * (1 + L); }
+      const q = v3.sub(p, e.c); return Math.abs(v3.dot(q, e.ax)) < 2e-3 * e.r + 1e-5 && Math.abs(v3.len(q) - e.r) < 2e-3 * e.r + 1e-5;
+    };
+    const done = new Set(); const out = [];
+    for (const i of cand) {
+      if (done.has(i)) continue; let e; try { e = edgeFromSegments(s, i); } catch (er) { done.add(i); continue; }
+      for (const j of cand) if (!done.has(j) && onEdge([s[j * 6], s[j * 6 + 1], s[j * 6 + 2]], e) && onEdge([s[j * 6 + 3], s[j * 6 + 4], s[j * 6 + 5]], e)) done.add(j);
+      done.add(i);
+      out.push({ kind: 'edge', bodyId, edge: e, pts: edgePts(e), point: [(s[i * 6] + s[i * 6 + 3]) / 2, (s[i * 6 + 1] + s[i * 6 + 4]) / 2, (s[i * 6 + 2] + s[i * 6 + 5]) / 2] });
+    }
+    return out;
+  };
+  // הוספת צלעות לבחירה (או הסרה, אם כולן כבר בחורות)
+  P.toggleEdges = function (items, forceAdd) {
+    const keys = new Set(this.sel.map((x) => this.itemKey(x)));
+    const all = items.every((it) => keys.has(this.itemKey(it)));
+    if (all && !forceAdd) { const rm = new Set(items.map((it) => this.itemKey(it))); this.sel = this.sel.filter((x) => !rm.has(this.itemKey(x))); }
+    else for (const it of items) if (!keys.has(this.itemKey(it))) this.sel.push(it);
+  };
   P.edgeOp = function (kind0) {
     const me = this; const both = kind0 === 'edge'; let r = both ? 0 : null; let kind = both ? 'fillet' : kind0;
     const edges = () => me.sel.filter((s) => s.kind === 'edge');
@@ -502,6 +531,16 @@ export function installOps(P) {
       fields: [{ get label() { return kind === 'fillet' ? 'Radius' : 'Distance'; }, unit: 'mm', get: () => r ?? 0, set: (v) => { r = Math.max(0, v); } }],
       chips: both ? [{ options: [['fillet', 'Fillet'], ['chamfer', 'Chamfer']], get: () => kind, set: (v) => { kind = v; } }] : undefined,
       isZero: both ? () => !r : undefined,
+      // בזמן פילט/צ'מפר: הקשה על צלע מוסיפה אותה (באותו רדיוס), על פאה — את כל הצלעות שלה, הקשה כפולה — כל הגוף
+      tap: (ev) => {
+        const it = me.pickAt(ev.sx, ev.sy, ['edge', 'face']);
+        if (!it) { if (r) { me.commitOp(); me.sel = []; me.refreshAll(); } else me.cancelAll(); return; }
+        if (it.kind === 'edge') me.toggleEdges([it]);
+        else if (it.kind === 'face') me.toggleEdges(me.edgeItemsOf(it.bodyId, it.face));
+        if (!edges().length) { me.cancelOp(true); me.sel = []; me.refreshAll(); return; }
+        me.refreshSketches(); me.opChanged(); me.renderInfo();
+      },
+      selectBody: (bodyId) => { me.toggleEdges(me.edgeItemsOf(bodyId, null), true); me.refreshSketches(); me.opChanged(); me.renderInfo(); me.toast('All edges of the body', 1000); },
       gizmo: () => {
         const e = edges()[0]; if (!e) return null; const b = me.body(e.bodyId); if (!b) return null;
         const c = center(b.mf); const ed = e.edge.kind === 'line' ? v3.norm(v3.sub(e.edge.b, e.edge.a)) : e.edge.ax;
