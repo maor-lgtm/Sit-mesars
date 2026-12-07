@@ -4,6 +4,7 @@ import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, poin
 import { THREE, segDT } from './scene.js';
 import { $, h, fmt, edgePts } from './app.js';
 import { I } from './icons.js';
+import { solveSketch } from './solver.js';
 
 const nice = (x) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, x)))); const m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
 const EPS = 0.02;
@@ -704,6 +705,47 @@ export function installOps(P) {
         // אילוצי אורך/שוויון על הקווים שקוצרו כבר לא נכונים
         for (const sk of new Set(S.map((c) => c.sk))) if (sk.rules) sk.rules = sk.rules.filter((ru) => !(['len', 'eq'].includes(ru.t) && ru.refs.some((x) => touched.has(x.split(':')[0]))));
       },
+    };
+  };
+
+  // ======================= הזזת קו בסקיצה עם חץ =======================
+  // הקשת עיפרון על קו → חץ כפול באמצע הקו, ניצב לו; גרירה מזיזה את הקו (והקווים המחוברים נמתחים) — כמו ב-Shapr3D
+  P.op_skline = function () {
+    const me = this; const it = me.sel.find((x) => x.kind === 'curve'); if (!it) return null;
+    const sk = me.sk(it.skId); const c = sk && sk.curves.find((x) => x.id === it.cid); if (!c || c.t !== 'line' || c.lock) return null;
+    const L = Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]); if (L < 1e-9) return null;
+    let n = [-(c.b[1] - c.a[1]) / L, (c.b[0] - c.a[0]) / L];
+    const mid = [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2];
+    // החוצה מהצורה = הגדלה
+    const pts = me.shapeOf(sk, c).flatMap((x) => [x.a, x.b, x.c].filter(Boolean));
+    if (pts.length > 2) { const cx = pts.reduce((s2, p) => s2 + p[0], 0) / pts.length, cy = pts.reduce((s2, p) => s2 + p[1], 0) / pts.length; if ((mid[0] - cx) * n[0] + (mid[1] - cy) * n[1] < 0) n = [-n[0], -n[1]]; }
+    const f = sk.frame; const W = (p) => toWorld(f, p[0], p[1]);
+    const dirW = v3.norm(v3.sub(W([mid[0] + n[0], mid[1] + n[1]]), W(mid)));
+    let d = 0, pushed = false;
+    const setD = (v) => {
+      if (!isFinite(v)) return; const dv = v - d; if (Math.abs(dv) < 1e-9) return;
+      if (!pushed) { me.pushUndo(); pushed = true; }
+      const na = [c.a[0] + n[0] * dv, c.a[1] + n[1] * dv], nb = [c.b[0] + n[0] * dv, c.b[1] + n[1] * dv];
+      me.setEnd(sk, c, 'a', na); me.setEnd(sk, c, 'b', nb);
+      // אורך קבוע לקווים שנמתחו כבר לא נכון — מוותרים עליו רק אם הפותר נכשל
+      const res = solveSketch(sk, [c.id]); if (!res.ok) { sk.rules = (sk.rules || []).filter((r) => r.t !== 'len' || r.refs[0] === c.id); solveSketch(sk, [c.id]); }
+      d = v; me.refreshSketches(); me.renderDims(); me.scheduleSave();
+    };
+    return {
+      title: 'Move Line', icon: 'move', pickKinds: [], sketchEdit: true, compact: true,
+      fields: [{ label: 'Offset', unit: 'mm', get: () => d, set: (v) => setD(v) }],
+      isZero: () => !d,
+      need: () => '',
+      gizmo: () => ({ kind: 'arrow', origin: W(mid), dir: dirW, value: () => d, set: (v) => setD(v), abs: true }),
+      tap: (ev) => {
+        me.cancelOp(true);
+        if (ev.type === 'touch') { me.fingerSketchTap(ev); return; }
+        if (me.penSelectTap(ev)) return;
+        me.sel = []; me.refreshSketches();
+        if (me.penExtrudeTap(ev)) return;
+        me.drawTap(ev);
+      },
+      compute: () => ({ bodies: me.doc.bodies, ghosts: [] }),
     };
   };
 

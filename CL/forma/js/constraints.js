@@ -72,7 +72,7 @@ export function installCons(P) {
   P.renderCons = function () {
     let el = $('#cons');
     if (!el) return;
-    const show = this.doc && !this.op && ((this.tool && this.isSketchTool(this.tool)) || this.draw || this.sel.some((s) => s.kind === 'curve'));
+    const show = this.doc && (!this.op || this.op.sketchEdit) && ((this.tool && this.isSketchTool(this.tool)) || this.draw || this.sel.some((s) => s.kind === 'curve'));
     el.classList.toggle('on', !!show); el.innerHTML = '';
     if (!show) return;
     for (const d of this.consDefs()) {
@@ -124,6 +124,7 @@ export function installCons(P) {
   // צלע של גוף שנבחרה יחד עם עקומה (ל-Coincident מול הגוף)
   P.selBodyEdge = function () { const es = this.sel.filter((s) => s.kind === 'edge' && s.edge); return es.length === 1 ? es[0] : null; };
   P.applyCons = function (k) {
+    if (this.op && this.op.sketchEdit) this.cancelOp(true);
     const list = this.selCurves(); if (!list.length) return;
     const sk = list[0].sk; const cs = list.map((x) => x.c);
     if (k === 'coincident' && cs.length === 1 && this.selBodyEdge()) { const it = this.selBodyEdge(); this.coinBody(sk, cs[0], it.edge, it.bodyId); return; }
@@ -147,7 +148,7 @@ export function installCons(P) {
   P.renderRules = function () {
     const S = this.scene; S.beginLabels('rk:');
     const act = new Set(this.sel.filter((s) => s.kind === 'curve').map((s) => s.skId)); if (this.draw && this.draw.sk) act.add(this.draw.sk.id);
-    if (!this.op) for (const sk of this.doc.sketches) {
+    if (!this.op || this.op.sketchEdit) for (const sk of this.doc.sketches) {
       if (!act.has(sk.id) || !sk.rules || sk.hidden) continue;
       const byId = new Map(sk.curves.map((c) => [c.id, c])); const cnt = new Map(); const wpp = S.wpp;
       const place = (cid, rule, glyph, cls) => {

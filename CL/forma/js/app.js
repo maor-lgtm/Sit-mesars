@@ -762,7 +762,10 @@ class App {
       if (ends.some((p) => { const q = S.project(toWorld(sk.frame, p[0], p[1])); return Math.hypot(q[0] - ev.sx, q[1] - ev.sy) < 16; })) return false; // קצה = התחלת קו חדש
     }
     const it = c || this.pickAt(ev.sx, ev.sy, ['edge']); if (!it) return false;
-    this.toggleSketchSel(it); return true;
+    this.toggleSketchSel(it);
+    // קו בודד שנבחר בעיפרון = חץ להזזה/הגדלה
+    if (this.sel.length === 1 && this.sel[0].kind === 'curve') { const sk = this.sk(this.sel[0].skId); const cv = sk && sk.curves.find((x) => x.id === this.sel[0].cid); if (cv && cv.t === 'line' && !cv.lock) { this.startOp('skline', { auto: true }); this.refreshUI(); } }
+    return true;
   }
   toggleSketchSel(c) {
     if (this.softSel) { this.sel = []; this.softSel = false; }

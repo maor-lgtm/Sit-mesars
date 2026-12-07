@@ -352,7 +352,7 @@ export function installDraw(P) {
   // ---------- מידות של עקומות נבחרות (עריכה) ----------
   P.renderDims = function () {
     const S = this.scene; S.beginLabels('dm:'); S.clear('dims');
-    if (!this.draw && !this.op) {
+    if (!this.draw && (!this.op || this.op.sketchEdit)) {
       const curves = this.sel.filter((s) => s.kind === 'curve');
       const doneG = new Set();
       for (const it of curves.slice(0, 12)) {
@@ -377,7 +377,7 @@ export function installDraw(P) {
         if (c.t === 'arc') { const m = (c.a0 + c.a1 + (c.a1 < c.a0 ? 2 * Math.PI : 0)) / 2; pill(c.id, 'R' + fmt(c.r), [c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)], () => this.numpad('Radius', c.r, 'mm', (v) => this.editArc(sk, c, v))); }
       }
     }
-    if (!this.draw && !this.op) this.renderRelDim();
+    if (!this.draw && (!this.op || this.op.sketchEdit)) this.renderRelDim();
     S.endLabels('dm:'); if (this.renderRules) this.renderRules(); S.render();
   };
   // מידה בין עקומה בסקיצה לצלע של גוף: עריכה מזיזה את כל הצורה המחוברת (מיקום הסקיצה ביחס לגוף)
