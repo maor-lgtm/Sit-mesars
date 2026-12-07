@@ -336,12 +336,22 @@ export function installOps(P) {
   P.op_extrude = function (opts) {
     const me = this; let d = opts.auto ? 0 : null; let mode = 'auto'; let sym = 'one';
     const srcs = () => me.extrudeSources();
+    // החץ יושב בדיוק איפה שהקישו (אם ההקשה בתוך האזור/הפאה), אחרת במרכז
+    const tap = me._tapPt; me._tapPt = null; let tapKey = null, tapW = null;
+    const arrowAt = (s) => {
+      const k = s.frame.o.join() + '|' + s.frame.n.join();
+      if (tap && (tapKey === null || tapKey === k)) {
+        if (tapKey === null) { const q = me.scene.toPlane(s.frame, tap[0], tap[1]); if (q && pointInLoops([q.x, q.y], s.loops)) { tapW = toWorld(s.frame, q.x, q.y); } tapKey = k; }
+        if (tapW) return tapW;
+      }
+      return toWorld(s.frame, s.c[0], s.c[1]);
+    };
     const op = {
       title: 'Extrude', pickKinds: ['region', 'face'], isZero: () => !d,
       need: () => (srcs().length ? '' : 'Select a closed region or a flat face'),
       fields: [{ label: 'Distance', unit: 'mm', get: () => d ?? 0, set: (v) => { d = v; } }],
       chips: [{ options: [['one', 'One side'], ['sym', 'Symmetric']], get: () => sym, set: (v) => { sym = v; } }, { options: MODE, get: () => mode, set: (v) => { mode = v; } }],
-      gizmo: () => { const s = srcs()[0]; if (!s) return null; return { kind: 'arrow', origin: toWorld(s.frame, s.c[0], s.c[1]), dir: s.frame.n, value: () => (sym === 'sym' ? d / 2 : d) || 0, set: (v) => { d = sym === 'sym' ? v * 2 : v; } }; },
+      gizmo: () => { const s = srcs()[0]; if (!s) return null; return { kind: 'arrow', origin: arrowAt(s), dir: s.frame.n, value: () => (sym === 'sym' ? d / 2 : d) || 0, set: (v) => { d = sym === 'sym' ? v * 2 : v; } }; },
       compute: () => {
         const S = srcs(); if (!S.length) return null;
         if (d === null) { const onBody = S.some((s) => s.label === 'region' && me.sk(s.skId)?.bodyId && me.body(me.sk(s.skId).bodyId)); d = onBody ? -nice(me.modelSize() * 0.05) : nice(me.modelSize() * (S[0].label === 'face' ? 0.08 : 0.15)); }

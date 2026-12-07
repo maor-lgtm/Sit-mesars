@@ -381,7 +381,7 @@ class App {
     // כמו ב-Shapr3D: בחירת אזור סגור או פאה שטוחה פותחת מיד את החץ והמידה
     // החצים (Extrude/Cut, Fillet/Chamfer) נפתחים רק מהקשה בעיפרון — אצבע רק בוחרת
     if (ev.type === 'touch') return;
-    if (this.sel.length && this.sel.every((x) => x.kind === 'region' || (x.kind === 'face' && x.planar))) this.startOp('extrude', { auto: true });
+    if (this.sel.length && this.sel.every((x) => x.kind === 'region' || (x.kind === 'face' && x.planar))) { this._tapPt = [ev.sx, ev.sy]; this.startOp('extrude', { auto: true }); }
     else if (this.sel.length && this.sel.every((x) => x.kind === 'edge')) this.startOp('edge', { auto: true });
   }
   hover(ev) {
@@ -730,6 +730,7 @@ class App {
       if (ev.type === 'touch') { this.fingerSketchTap(ev); return; }
       // עיפרון: טאפ על קו קיים (לא על הקצה שלו) או על צלע של גוף = בחירה; בכל מקום אחר = ציור
       if (!this.draw && this.penSelectTap(ev)) return;
+      if (!this.draw && this.penExtrudeTap(ev)) return;
       this.drawTap(ev); return;
     }
     // עיפרון על שטח ריק/רשת במצב מודל = נכנסים אוטומטית למצב סקיצה ומתחילים קו
@@ -738,6 +739,19 @@ class App {
       if (g && !g.grazing) { this.sketchMode = true; this.tool = 'line'; this.sel = []; this.softSel = false; this.beginDraw(ev, 'line', false); this.setHint(this.toolHint()); this.refreshAll(); return; }
     }
     this.tapSelect(ev);
+  }
+  // במצב סקיצה, כשלא מסתכלים ישר על המישור (למשל באיזומטריה): הקשת עיפרון בתוך אזור סגור = Extrude, בלי לצאת מהסקיצה.
+  // במבט ישר על הסקיצה הקשה כזו ממשיכה לצייר. ליד פינה/קצה של קו — תמיד מציירים.
+  penExtrudeTap(ev) {
+    const S = this.scene; const r = S.pickRegion(ev.sx, ev.sy); if (!r) return false;
+    const vd = S.viewDir(); const n = r.sk.frame.n; if (Math.abs(vd.x * n[0] + vd.y * n[1] + vd.z * n[2]) > 0.97) return false;
+    for (const c of r.sk.curves) {
+      const ends = c.t === 'line' ? [c.a, c.b] : c.t === 'arc' ? arcEnds(c) : c.c ? [c.c] : c.pts ? [c.pts[0], c.pts[c.pts.length - 1]] : [];
+      for (const p of ends) { const q = S.project(toWorld(r.sk.frame, p[0], p[1])); if (Math.hypot(q[0] - ev.sx, q[1] - ev.sy) < 18) return false; }
+    }
+    this.sel = [{ kind: 'region', skId: r.sk.id, key: r.region.key }]; this.softSel = false;
+    this._tapPt = [ev.sx, ev.sy]; this.startOp('extrude', { auto: true }); this.refreshAll();
+    return true;
   }
   penSelectTap(ev) {
     const S = this.scene;
