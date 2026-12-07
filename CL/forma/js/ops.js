@@ -93,6 +93,14 @@ export function installOps(P) {
     if (op.after) op.after();
     this.cancelOp(true); this.sel = []; this.changed();
   };
+  // הקשה מחוץ לפעולה = אישור (כמו ✓). אם אין עדיין מה להחיל — ביטול
+  P.tapCommit = function () {
+    const op = this.op; if (!op) return;
+    if (op.noCommit || op.sketchEdit) { this.cancelOp(true); this.sel = []; this.refreshAll(); return; }
+    const zero = op.isZero ? op.isZero() : false;
+    if (!zero && this.previewBodies && !op.err) { this.commitOp(); this.sel = []; this.refreshAll(); }
+    else this.cancelAll();
+  };
   P.opChanged = function () {
     if (this._opRaf) return;
     this._opRaf = requestAnimationFrame(() => { this._opRaf = null; this.opRecompute(); });
@@ -124,8 +132,8 @@ export function installOps(P) {
       // מצב ישיר: הקשה על אזור/פאה מוסיפה, על משהו אחר — עוברת לבחירה רגילה
       const it = this.pickAt(ev.sx, ev.sy);
       const ok = it && (it.kind === 'region' || (it.kind === 'face' && it.planar));
-      if (!it) { if (op.isZero()) this.cancelAll(); else { this.commitOp(); this.sel = []; this.refreshAll(); } return; }
-      if (!ok) { this.cancelOp(true); this.sel = [it]; this.refreshAll(); return; }
+      if (!it) { this.tapCommit(); return; }
+      if (!ok) { this.tapCommit(); this.sel = [it]; this.refreshAll(); return; }
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) {
         if (it.kind === 'face' && op.isZero()) { this.cancelOp(true); this.sel = [{ kind: 'body', bodyId: it.bodyId }]; this.refreshAll(); return; }
@@ -137,7 +145,7 @@ export function installOps(P) {
     if (!op.pickKinds || !op.pickKinds.length) return;
     let it = this.pickAt(ev.sx, ev.sy, op.pickKinds.map((k) => (k === 'body' ? 'face' : k)));
     if (it && op.pickKinds.includes('body') && it.kind === 'face' && !op.pickKinds.includes('face')) it = { kind: 'body', bodyId: it.bodyId };
-    if (!it) { if (!this.pickAt(ev.sx, ev.sy)) { if (op.isZero && !op.isZero()) this.commitOp(); else this.cancelAll(); } return; }
+    if (!it) { this.tapCommit(); return; }
     if (op.onPick) op.onPick(it); else {
       const k = this.itemKey(it); const i = this.sel.findIndex((s) => this.itemKey(s) === k);
       if (i >= 0) this.sel.splice(i, 1); else this.sel.push(it);
@@ -600,7 +608,7 @@ export function installOps(P) {
         // בזמן תצוגה מקדימה הגוף על המסך כבר מעוגל — בוחרים מול הגוף המקורי
         if (r) me.scene.setBodies(me.doc.bodies);
         const it = me.pickAt(ev.sx, ev.sy, ['edge', 'face']);
-        if (!it) { if (r && edges().length) { me.commitOp(); me.sel = []; me.refreshAll(); } else me.cancelAll(); return; }
+        if (!it) { me.tapCommit(); return; }
         if (it.kind === 'edge') me.toggleEdges([it]);
         else if (it.kind === 'face') me.toggleEdges(me.edgeItemsOf(it.bodyId, it.face));
         // גם אם לא נשארו צלעות — הפעולה נשארת פתוחה (אולי זו הקשה ראשונה מתוך הקשה כפולה = כל הגוף)
