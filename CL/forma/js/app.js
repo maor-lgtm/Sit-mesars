@@ -280,7 +280,8 @@ class App {
   changed() { try { this.syncBodyRules(); } catch (e) { console.warn(e); } this.refreshAll(); this.scheduleSave(); }
   undo() {
     if (this.draw) { this.endDraw(); return; }
-    if (this.op) { this.cancelOp(); return; }
+    if (this.op && this.op.sketchEdit) this.cancelOp(true); // גרירת קו/סקיצה כבר נשמרה ב-undo — מבטלים אותה ממש
+    else if (this.op) { this.cancelOp(); return; }
     const s = this.undoStack.pop(); if (!s) return; this.redoStack.push(this.snapshot()); this.restore(s); this.sel = []; this.changed(); this.toast('Undo', 900);
   }
   redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push(this.snapshot()); this.restore(s); this.sel = []; this.changed(); this.toast('Redo', 900); }
@@ -655,9 +656,9 @@ class App {
     H.penDragStart = (ev) => (this.vizMode ? null : this.onDragStart(ev));
     // חץ אקסטרוד/חיתוך/פילט נגרר רק בעיפרון — אצבע על החץ פשוט מסובבת את המבט
     H.touchGrab = (ev) => (this.gz && this.gz.kind === 'arrow' ? false : this.gizmoGrab(ev));
-    H.penDrag = (ev) => { if (this.gzDrag) this.gizmoDrag(ev); else if (this.draw) this.drawMove(ev); };
-    H.penUp = (ev) => { if (this.gzDrag) { this.gzDrag = null; this.opChanged(); return; } if (this.draw) this.drawUp(ev); };
-    H.drawcancel = () => { this.gzDrag = null; if (this.draw && this.draw.dragMode) this.endDraw(); };
+    H.penDrag = (ev) => { if (this._opDrag) this.op.drag(ev); else if (this.gzDrag) this.gizmoDrag(ev); else if (this.draw) this.drawMove(ev); };
+    H.penUp = (ev) => { if (this._opDrag) { this._opDrag = false; if (this.op && this.op.dragEnd) this.op.dragEnd(ev); return; } if (this.gzDrag) { this.gzDrag = null; this.opChanged(); return; } if (this.draw) this.drawUp(ev); };
+    H.drawcancel = () => { this.gzDrag = null; if (this._opDrag) { this._opDrag = false; if (this.op && this.op.dragEnd) this.op.dragEnd(); } if (this.draw && this.draw.dragMode) this.endDraw(); };
     H.undo = () => this.undo(); H.redo = () => this.redo();
     S.onRender = () => {
       if (this.op && this.op.gizmo) this.placeGizmoLabels();
@@ -676,6 +677,11 @@ class App {
     this._lastTap = dbl ? null : { t: now, x: ev.sx, y: ev.sy, sel: [...this.sel], soft: this.softSel };
     const freshDraw = this.draw && this.draw.pts.length === 1 && !this.draw.committed;
     const idleOp = this.op && this.op.auto && this.op.isZero();
+    // הקשה כפולה על קו של סקיצה = בחירת כל הסקיצה וגרירה שלה (בעיפרון)
+    if (dbl && (!this.draw || freshDraw) && (!this.op || idleOp || this.op.sketchEdit)) {
+      const c = this.pickAt(ev.sx, ev.sy, ['curve']);
+      if (c) { if (this.draw) this.endDraw(); if (this.op) this.cancelOp(true); this.startOp('skmove', { auto: true, skId: c.skId }); this.refreshAll(); return; }
+    }
     // במצב סקיצה: הקשה כפולה על פאה = מבט ישר אל הפאה וקירוב אליה
     const sketchMode = this.sketchMode || (this.tool && SKETCH_TOOLS.includes(this.tool)) || this.draw || (this.softSel && this.sel.some((x) => x.kind === 'curve'));
     // רק אצבע (או עכבר) — עם העיפרון שתי הקשות הן פשוט ציור
@@ -789,6 +795,7 @@ class App {
     if (this.sel.length) { this.sel = []; this.refreshSketches(); this.refreshUI(); }
   }
   onDragStart(ev) {
+    if (this.op && this.op.dragStart && ev.type !== 'touch') { this._opDrag = !!this.op.dragStart(ev); return this._opDrag; }
     if (this.op) {
       // פאה נבחרה (חץ אקסטרוד מחכה) והעיפרון מתחיל לצייר מחוץ לחץ → מבטלים את החץ ומשרטטים על הפאה
       if (this.op.auto && this.op.isZero() && ev.type !== 'touch' && !this.gizmoHit(ev)) { this.cancelOp(true); this.sel = []; this.softSel = false; this.refreshAll(); }

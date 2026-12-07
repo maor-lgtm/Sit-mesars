@@ -1,6 +1,6 @@
 // Forma — פעולות מידול: Extrude, Revolve, Fillet/Chamfer, Shell, Move/Rotate, Mirror, Pattern, בוליאנים, מדידה
 import { M, v3, meshOf, edgeTool, edgeFromSegments } from './geo.js';
-import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, pointInLoops, curvePts, sameFrame } from './kernel.js';
+import { toWorld, toLocal, frameFor, faceLoops, csOf, extrudeCS, revolveCS, pointInLoops, curvePts, sameFrame, arcEnds } from './kernel.js';
 import { THREE, segDT } from './scene.js';
 import { $, h, fmt, edgePts } from './app.js';
 import { I } from './icons.js';
@@ -742,6 +742,63 @@ export function installOps(P) {
         if (ev.type === 'touch') { me.fingerSketchTap(ev); return; }
         if (me.penSelectTap(ev)) return;
         me.sel = []; me.refreshSketches();
+        if (me.penExtrudeTap(ev)) return;
+        me.drawTap(ev);
+      },
+      compute: () => ({ bodies: me.doc.bodies, ghosts: [] }),
+    };
+  };
+
+  // ======================= גרירת סקיצה שלמה =======================
+  // הקשה כפולה על קו → כל הסקיצה נבחרת; גרירה בעיפרון מזיזה אותה, ונקודות שלה נצמדות לנקודות קיימות (פינות הפאה, ראשית, ...)
+  P.op_skmove = function (opts) {
+    const me = this; const sk = me.sk(opts.skId); if (!sk || !sk.curves.length) return null;
+    if (sk.curves.some((c) => c.lock)) { me.toast('This sketch has locked curves'); return null; }
+    const f = sk.frame; let off = [0, 0], drag = null, pushed = false, snapAt = null;
+    me.sel = sk.curves.map((c) => ({ kind: 'curve', skId: sk.id, cid: c.id })); me.softSel = false;
+    const keyPts = () => { const out = []; for (const c of sk.curves) { if (c.a) out.push(c.a, c.b, [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2]); if (c.c) out.push(c.c); if (c.t === 'arc') out.push(...arcEnds(c)); if (c.pts) out.push(c.pts[0], c.pts[c.pts.length - 1]); } return out; };
+    const moveBy = (dv) => {
+      if (Math.hypot(dv[0], dv[1]) < 1e-12) return;
+      const done = new Set(); const mv = (p) => { if (!p || done.has(p)) return; done.add(p); p[0] += dv[0]; p[1] += dv[1]; };
+      for (const c of sk.curves) { mv(c.a); mv(c.b); mv(c.c); if (c.pts) c.pts.forEach(mv); }
+      if (sk.groups) for (const g of Object.values(sk.groups)) { if (g.c) mv(g.c); if (g.anchor) mv(g.anchor); }
+      for (const r of sk.rules || []) { if (r.t === 'at' && r.p) { /* נקודה קשורה לגוף — הקשר מתבטל כשמזיזים ידנית */ r._drop = true; } }
+      sk.rules = (sk.rules || []).filter((r) => !r._drop);
+      off = [off[0] + dv[0], off[1] + dv[1]];
+    };
+    return {
+      title: 'Move Sketch', icon: 'move', pickKinds: [], sketchEdit: true, compact: true,
+      need: () => 'Drag the sketch with the Pencil',
+      fields: [{ label: 'X', unit: 'mm', get: () => off[0], set: (v) => { if (!pushed) { me.pushUndo(); pushed = true; } moveBy([v - off[0], 0]); me.refreshSketches(); me.scheduleSave(); } },
+        { label: 'Y', unit: 'mm', get: () => off[1], set: (v) => { if (!pushed) { me.pushUndo(); pushed = true; } moveBy([0, v - off[1]]); me.refreshSketches(); me.scheduleSave(); } }],
+      isZero: () => !off[0] && !off[1],
+      gizmo: () => null,
+      dragStart: (ev) => {
+        const q = me.scene.toPlane(f, ev.sx, ev.sy); if (!q) return false;
+        if (!pushed) { me.pushUndo(); pushed = true; }
+        const cands = me.snapCands(f, null).pts.map((x) => x.p);
+        // נקודות של סקיצות אחרות על אותו מישור
+        for (const o of me.doc.sketches) if (o !== sk && !o.hidden && sameFrame(o.frame, f)) for (const c of o.curves) { if (c.a) cands.push(c.a, c.b); if (c.c) cands.push(c.c); }
+        drag = { q0: [q.x, q.y], off0: [...off], pts0: keyPts().map((p) => [p[0] - off[0], p[1] - off[1]]), cands: cands.map((p) => [...p]) };
+        return true;
+      },
+      drag: (ev) => {
+        if (!drag) return; const q = me.scene.toPlane(f, ev.sx, ev.sy); if (!q) return;
+        let want = [drag.off0[0] + q.x - drag.q0[0], drag.off0[1] + q.y - drag.q0[1]];
+        // הצמדה: הנקודה של הסקיצה הכי קרובה (על המסך) לנקודה קיימת
+        const S = me.scene; const P = (p) => S.project(toWorld(f, p[0], p[1])); let best = null, bd = ev.type === 'touch' ? 22 : 16;
+        for (const p of drag.pts0) { const pp = [p[0] + want[0], p[1] + want[1]]; const s1 = P(pp); for (const t of drag.cands) { const s2 = P(t); const dd = Math.hypot(s1[0] - s2[0], s1[1] - s2[1]); if (dd < bd) { bd = dd; best = { p, t }; } } }
+        if (best) want = [best.t[0] - best.p[0], best.t[1] - best.p[1]];
+        snapAt = best ? best.t : null;
+        moveBy([want[0] - off[0], want[1] - off[1]]);
+        S.beginLabels('gz:snap'); if (snapAt) S.label('gz:snap', '', toWorld(f, snapAt[0], snapAt[1]), 'skcorner on'); S.endLabels('gz:snap');
+        me.refreshSketches(); me.renderDims();
+      },
+      dragEnd: () => { drag = null; snapAt = null; me.scene.beginLabels('gz:snap'); me.scene.endLabels('gz:snap'); try { solveSketch(sk, sk.curves.map((c) => c.id)); } catch (e) { /* */ } me.refreshSketches(); me.scheduleSave(); me.renderOp && me.renderOp(); },
+      tap: (ev) => {
+        me.cancelOp(true); me.sel = []; me.refreshSketches(); me.refreshUI();
+        if (ev.type === 'touch') { me.fingerSketchTap(ev); return; }
+        if (me.penSelectTap(ev)) return;
         if (me.penExtrudeTap(ev)) return;
         me.drawTap(ev);
       },
