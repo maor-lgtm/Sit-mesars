@@ -51,6 +51,7 @@ export const I = {
   spline: S('<path d="M3 17c3-9 6-9 9-3s6 6 9-3"/>'),
   pattern: S('<rect x="3" y="9" width="5" height="6" rx="1"/><rect x="9.5" y="9" width="5" height="6" rx="1"/><rect x="16" y="9" width="5" height="6" rx="1"/>'),
   display: S('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" fill="currentColor" fill-opacity=".25"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>'),
+  section: S('<path d="M5 8l7-4 7 4v8l-7 4-7-4z" fill="currentColor" fill-opacity=".12"/><path d="M3 13.5L21 10.5" stroke-width="2.2"/><path d="M5 16l7 4 7-4v-5.8L5 12.6z" fill="currentColor" fill-opacity=".45" stroke="none"/>'),
   camera: S('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),
   logo: `<svg viewBox="0 0 32 32"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b8cff"/><stop offset="1" stop-color="#2440d8"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#lg)"/><path d="M9 22V10h12M9 16h8" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };

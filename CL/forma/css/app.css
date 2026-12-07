@@ -260,3 +260,4 @@ svg { display: block; }
 #toolbar.vizbar { width: auto; grid-template-columns: 1fr; }
 #toolbar.vizbar .tool.wide { grid-column: auto; white-space: nowrap; padding-right: 14px; }
 .rbadge.body { background: #eef3ff; color: #2446c9; border-color: rgba(61,107,255,.35); }
+#side .cons.on .cic { background: var(--accent); color: #fff; }

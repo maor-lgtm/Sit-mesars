@@ -34,7 +34,7 @@ export class Scene3D {
     this.keyLight = key; this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.VSMShadowMap;
     const fill = new THREE.DirectionalLight(0xe3ecff, 0.35); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
     this.groups = {};
-    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
+    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo', 'section']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
     this.lineMats = new Set(); this.labels = new Map(); this.handlers = {}; this.pointers = new Map();
     this.bodyViews = new Map(); this.sketchViews = new Map();
     this.needs = true; this.gridOn = true;
@@ -219,8 +219,52 @@ export class Scene3D {
     const m = new THREE.Mesh(geo, mat); m.userData.bodyId = b.id; m.castShadow = true;
     const group = new THREE.Group(); group.add(m);
     const ed = this.segs(info.edges, C.edge, 1.3, {}); ed.userData.edges = true; ed.visible = !this.vizOn; group.add(ed);
-    return { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id };
+    const bv = { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id };
+    if (this.secPlane && !b.ghost) this.clipBody(bv, true);
+    return bv;
   }
+  // ---------- חתך (Section View) ----------
+  // מישור חתך: מסתירים את מה שמעליו; הפנים של הגוף (צד אחורי) נצבעים בצבע אחיד = "משטח החתך"
+  clipBody(bv, on) {
+    const pl = on ? [this.secPlane] : null;
+    const m = bv.mesh.material; m.clippingPlanes = pl; m.side = on ? THREE.FrontSide : THREE.DoubleSide; m.needsUpdate = true;
+    for (const ch of bv.group.children) if (ch.material && ch !== bv.mesh && !ch.userData.cap) { ch.material.clippingPlanes = pl; ch.material.needsUpdate = true; }
+    if (bv.silh) bv.silh.visible = !on && !this.vizOn;
+    if (bv.cap) { bv.group.remove(bv.cap); bv.cap.material.dispose(); bv.cap = null; }
+    if (on) {
+      const col = new THREE.Color(m.color).lerp(new THREE.Color(0x3d6bff), 0.35).multiplyScalar(0.82);
+      const cap = new THREE.Mesh(bv.mesh.geometry, new THREE.MeshBasicMaterial({ color: col, side: THREE.BackSide, clippingPlanes: pl }));
+      cap.userData.cap = true; cap.userData.shared = true; cap.userData.bodyId = bv.id; bv.cap = cap; bv.group.add(cap);
+    }
+  }
+  // sec = null (כבוי) או { p, n, d }: מישור דרך p - n*d, ומסתירים את הצד שאליו n מצביע
+  setSection(sec) {
+    this.renderer.localClippingEnabled = true;
+    this.clear('section');
+    if (!sec) { this.secPlane = null; this.secInfo = null; for (const bv of this.bodyViews.values()) this.clipBody(bv, false); this.needs = true; return; }
+    const n = v3.norm(sec.n); const o = v3.sub(sec.p, v3.mul(n, sec.d || 0));
+    const had = !!this.secPlane;
+    this.secPlane = this.secPlane || new THREE.Plane();
+    this.secPlane.set(new THREE.Vector3(-n[0], -n[1], -n[2]), v3.dot(n, o));
+    this.secInfo = { o, n };
+    if (!had) for (const bv of this.bodyViews.values()) this.clipBody(bv, true);
+    // מסגרת שקופה של מישור החתך בגודל המודל
+    const box = new THREE.Box3(); for (const bv of this.bodyViews.values()) box.expandByObject(bv.mesh);
+    if (!box.isEmpty()) {
+      const R = box.getSize(new THREE.Vector3()).length() * 0.42 + this.wpp * 16;
+      const u = v3.norm(Math.abs(n[2]) < 0.9 ? v3.cross(n, [0, 0, 1]) : v3.cross(n, [1, 0, 0])), w = v3.cross(n, u);
+      const c = box.getCenter(new THREE.Vector3()).toArray(); const k = v3.dot(v3.sub(c, o), n); const cc = v3.sub(c, v3.mul(n, k));
+      const C = (a, b) => v3.add(cc, v3.add(v3.mul(u, a * R), v3.mul(w, b * R)));
+      const q = [C(-1, -1), C(1, -1), C(1, 1), C(-1, 1)];
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...q[0], ...q[1], ...q[2], ...q[0], ...q[2], ...q[3]], 3));
+      const quad = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x3d6bff, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
+      quad.renderOrder = 15; this.groups.section.add(quad);
+      this.groups.section.add(this.segs([...q[0], ...q[1], ...q[1], ...q[2], ...q[2], ...q[3], ...q[3], ...q[0]], 0x3d6bff, 1.6, { opacity: 0.7 }));
+    }
+    this.needs = true;
+  }
+  // נקודה שנחתכה (מוסתרת) — לא בוחרים אותה
+  clipped(pt) { return !!this.secPlane && this.secPlane.distanceToPoint(new THREE.Vector3(pt[0], pt[1], pt[2])) < -1e-6; }
   // חומר הגוף: ברירת מחדל, או חומר מהספרייה (b.mat) בצבע הגוף
   bodyMaterial(b) {
     const base = { color: new THREE.Color(b.color || C.body), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 };
@@ -309,7 +353,7 @@ export class Scene3D {
       if (bv.silh) { bv.group.remove(bv.silh); this.disposeObj(bv.silh); bv.silh = null; }
       const se = bv.info.smoothE, Pp = bv.info.pos, N = bv.info.triN; const out = [];
       for (let i = 0; i < se.length; i += 4) { const n1 = N[se[i + 2]], n2 = N[se[i + 3]]; const s1 = n1[0] * d.x + n1[1] * d.y + n1[2] * d.z, s2 = n2[0] * d.x + n2[1] * d.y + n2[2] * d.z; if ((s1 < 0) !== (s2 < 0)) { const a = se[i], b = se[i + 1]; out.push(Pp[a * 3], Pp[a * 3 + 1], Pp[a * 3 + 2], Pp[b * 3], Pp[b * 3 + 1], Pp[b * 3 + 2]); } }
-      if (out.length) { bv.silh = this.segs(out, C.edge, 1.3, {}); bv.silh.visible = !this.vizOn; bv.group.add(bv.silh); }
+      if (out.length) { bv.silh = this.segs(out, C.edge, 1.3, {}); bv.silh.visible = !this.vizOn && !this.secPlane; bv.group.add(bv.silh); }
     }
   }
   // ---------- סקיצות ----------
@@ -346,7 +390,7 @@ export class Scene3D {
   // ---------- בחירה ----------
   pickBody(sx, sy) {
     const meshes = [...this.bodyViews.values()].map((b) => b.mesh);
-    const hit = this.ray(sx, sy).intersectObjects(meshes, false)[0];
+    const hit = this.ray(sx, sy).intersectObjects(meshes, false).find((x) => !this.clipped(x.point.toArray()));
     if (!hit) return null;
     const bv = this.bodyViews.get(hit.object.userData.bodyId); const fi = bv.info.triFace[hit.faceIndex];
     return { bodyId: bv.id, face: fi, info: bv.info.faces[fi], point: hit.point.toArray(), depth: this.depth(hit.point.toArray()) };
@@ -363,6 +407,7 @@ export class Scene3D {
         if (d >= bd) continue;
         const P = v3.add(A, v3.mul(v3.sub(B, A), t));
         if (this.depth(P) > dh + this.wpp * 4) continue;
+        if (this.clipped(P)) continue;
         bd = d; best = { bodyId: bv.id, seg: i, point: P, segs: s, dist: d };
       }
     }

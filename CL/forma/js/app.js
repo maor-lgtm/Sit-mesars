@@ -116,6 +116,25 @@ class App {
     const B = (icon, label, sub, fn) => el.append(h('button', { cls: 'cons', title: label, onclick: fn }, h('span', { cls: 'cl' }, label, sub ? h('small', {}, sub) : null), h('span', { cls: 'cic', html: I[icon] })));
     B('display', 'Display Modes', MODES[mode], (e) => this.menu(e.currentTarget, Object.entries(MODES).map(([k, l]) => ({ label: (k === mode ? '✓ ' : '') + l, fn: () => { this.scene.setDisplayMode(k); this.renderSide(); } }))));
     B('camera', 'Screenshot', '', () => this.takeScreenshot());
+    B('section', 'Section View', this.secOn ? 'On' : 'Off', () => this.toggleSection());
+    const sb = el.lastChild; if (sb && this.secOn) sb.classList.add('on');
+  }
+  // ---------- Section View: הקשה על פאה → מישור חתך עם חץ לגרירה ----------
+  toggleSection(on = !this.secOn) {
+    this.secOn = on;
+    if (!on) { if (this.op && this.op.name === 'section') this.cancelOp(true); this.sec = null; this.scene.setSection(null); this.setHint(''); this.toast('Section View off', 900); }
+    else { this.setHint('Section View · tap a face to place the section plane'); }
+    this.renderSide(); this.refreshAll();
+  }
+  sectionTap(ev) {
+    const hit = this.scene.pickBody(ev.sx, ev.sy);
+    if (hit && hit.info && hit.info.planar && hit.info.normal) {
+      if (this.draw) this.endDraw();
+      this.sec = { p: hit.point, n: [...hit.info.normal], d: 0 };
+      this.scene.setSection(this.sec); this.setHint('');
+      this.startOp('section'); this.refreshAll(); return true;
+    }
+    return false;
   }
   // ======================= קוביית מבטים =======================
   buildViewCube() {
@@ -671,6 +690,11 @@ class App {
   onTap(ev) {
     this.closeMenu();
     if (this.vizMode) { this.vizTap(ev); return; }
+    // Section View פעיל ועדיין אין מישור (או שהחץ פתוח): הקשה על פאה שטוחה ממקמת את מישור החתך
+    if (this.secOn && (!this.sec || (this.op && this.op.name === 'section')) && (!this.op || this.op.name === 'section')) {
+      if (this.sectionTap(ev)) return;
+      if (this.op && this.op.name === 'section') { this.cancelOp(true); this.sel = []; this.refreshAll(); return; }
+    }
     // הקשה כפולה בכל מקום = יישור המבט לציר הקרוב (X / Y / Z)
     const now = ev.t || performance.now(); const lt = this._lastTap;
     let dbl = lt && now - lt.t < 420 && Math.hypot(ev.sx - lt.x, ev.sy - lt.y) < 40;

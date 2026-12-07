@@ -85,6 +85,7 @@ export function installOps(P) {
   };
   P.commitOp = function () {
     const op = this.op; if (!op) return;
+    if (op.noCommit) { this.cancelOp(true); this.sel = []; this.refreshAll(); return; }
     let r; try { r = op.compute(true); } catch (e) { this.toast(e.message || 'Could not complete'); return; }
     if (!r) { this.toast(op.prompt || 'Nothing to apply'); return; }
     this.pushUndo();
@@ -101,7 +102,7 @@ export function installOps(P) {
     op.err = null; let r = null;
     try { r = op.compute(false); } catch (e) { op.err = e.message || String(e); }
     this.previewBodies = r ? r.bodies : null;
-    this.scene.setBodies(this.previewBodies || this.doc.bodies);
+    if (!op.light) this.scene.setBodies(this.previewBodies || this.doc.bodies);
     this.scene.setPreview(r && r.ghosts ? r.ghosts : []);
     if (r && r.lines && r.lines.length) this.scene.groups.preview.add(this.scene.segs(r.lines, 0x3d6bff, 2.4, { depthTest: false, order: 20 }));
     this.scene.setHighlight(this.sel.filter((s) => s.kind === 'edge' || (s.kind === 'body' && op.name === 'move')).map((s) => (s.kind === 'edge' ? { kind: 'edge', pts: s.pts } : { kind: 'body', bodyId: s.bodyId })));
@@ -768,6 +769,20 @@ export function installOps(P) {
         me.drawTap(ev);
       },
       compute: () => ({ bodies: me.doc.bodies, ghosts: [] }),
+    };
+  };
+
+  // ======================= Section View: חץ שמזיז את מישור החתך =======================
+  P.op_section = function () {
+    const me = this; const sc = me.sec; if (!sc) return null;
+    const dir = v3.mul(v3.norm(sc.n), -1);
+    const setD = (v) => { if (!isFinite(v)) return; sc.d = v; me.scene.setSection(sc); };
+    return {
+      title: 'Section View', icon: 'section', pickKinds: [], compact: true, noCommit: true, light: true,
+      fields: [{ label: 'Depth', unit: 'mm', get: () => sc.d, set: (v) => setD(v) }],
+      isZero: () => false, need: () => '',
+      gizmo: () => ({ kind: 'arrow', origin: sc.p, dir, value: () => sc.d, set: (v) => setD(v), white: true }),
+      compute: () => null,
     };
   };
 
