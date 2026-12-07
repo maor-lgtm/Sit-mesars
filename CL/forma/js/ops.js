@@ -31,6 +31,38 @@ function mirrorMat(o, n) {
 const center = (mf) => { const b = mf.boundingBox(); return [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2); };
 const MODE = [['auto', 'Auto'], ['new', 'New body'], ['add', 'Union'], ['cut', 'Subtract']];
 
+// פינות קמורות שבהן 3 צלעות עם פילט נפגשות: מרכז הכדור (במרחק r מ-3 הפאות) ואזור הפינה (חרוט מהמרכז)
+const det3 = (a, b, c) => v3.dot(a, v3.cross(b, c));
+const solve3 = (A, B, C, d) => { const D = det3(A, B, C); if (Math.abs(D) < 1e-12) return null; const rows = [A, B, C]; const cols = [0, 1, 2].map((k) => rows.map((r) => r[k])); const D0 = det3(cols[0], cols[1], cols[2]); const rep = (k) => { const cc = cols.map((c) => [...c]); cc[k] = d; return det3(cc[0], cc[1], cc[2]) / D0; }; return [rep(0), rep(1), rep(2)]; };
+function filletCorners(m, edges, r, scale) {
+  const tol = 1e-4 * scale + 1e-6; const K = (p) => p.map((x) => Math.round(x / tol)).join(',');
+  const at = new Map();
+  for (const e of edges) { if (e.kind !== 'line') continue; for (const [v, o] of [[e.a, e.b], [e.b, e.a]]) { const k = K(v); if (!at.has(k)) at.set(k, { v, u: [] }); at.get(k).u.push(v3.norm(v3.sub(o, v))); } }
+  const out = [];
+  for (const { v, u } of at.values()) {
+    if (u.length !== 3) continue;
+    // נורמלים של הפאות שנוגעות בקודקוד
+    const ns = [];
+    for (let t = 0; t < m.tris.length / 3; t++) {
+      let touch = false; for (let k = 0; k < 3; k++) { const i = m.tris[t * 3 + k]; if (Math.abs(m.verts[i * 3] - v[0]) < tol && Math.abs(m.verts[i * 3 + 1] - v[1]) < tol && Math.abs(m.verts[i * 3 + 2] - v[2]) < tol) touch = true; }
+      if (!touch) continue;
+      const P = (k) => { const i = m.tris[t * 3 + k]; return [m.verts[i * 3], m.verts[i * 3 + 1], m.verts[i * 3 + 2]]; };
+      const cr = v3.cross(v3.sub(P(1), P(0)), v3.sub(P(2), P(0))); if (v3.len(cr) < 1e-12) continue; const n = v3.norm(cr);
+      if (!ns.some((q) => v3.dot(q, n) > 0.999)) ns.push(n);
+    }
+    if (ns.length !== 3) continue;
+    if (u.some((ui) => ns.some((n) => v3.dot(n, ui) > 1e-3))) continue; // לא קמורה
+    const c = solve3(ns[0], ns[1], ns[2], ns.map((n) => v3.dot(n, v) - r)); if (!c) continue;
+    const e = u.map((ui) => v3.mul(ui, -1)); // כיוון אל הקודקוד
+    let w = [v3.cross(e[1], e[2]), v3.cross(e[2], e[0]), v3.cross(e[0], e[1])].map((x, j) => (v3.dot(x, e[j]) < 0 ? v3.mul(x, -1) : x));
+    if (w.some((x) => v3.len(x) < 1e-9)) continue; w = w.map(v3.norm);
+    const al = solve3([w[0][0], w[1][0], w[2][0]], [w[0][1], w[1][1], w[2][1]], [w[0][2], w[1][2], w[2][2]], v3.sub(v, c)); if (!al || al.some((x) => !(x > 0))) continue;
+    const B = Math.max(...al) * 1.25 + r * 0.05; const pts = [];
+    for (let i = 0; i < 8; i++) pts.push(v3.add(c, v3.add(v3.mul(w[0], i & 1 ? B : 0), v3.add(v3.mul(w[1], i & 2 ? B : 0), v3.mul(w[2], i & 4 ? B : 0)))));
+    out.push({ para: M.Manifold.hull(pts), ball: M.Manifold.sphere(r, 64).translate(c) });
+  }
+  return out;
+}
 export function installOps(P) {
   P.startOp = function (name, opts) {
     this.endDraw(); if (this.op) this.cancelOp(true);
@@ -563,6 +595,10 @@ export function installOps(P) {
             (t.op === 'cut' ? cuts : adds).push(t.tool);
           }
           let res = b.mf; if (cuts.length) res = res.subtract(unionAll(cuts)); if (adds.length) res = res.add(unionAll(adds));
+          // פינה שבה נפגשים 3 פילטים: כדור חלק במקום המפגש החד של שלושת הגלילים (כמו ב-Shapr3D)
+          if (kind === 'fillet') for (const cn of filletCorners(m, list.map((e) => e.edge), r, scale)) {
+            try { res = res.subtract(cn.para).add(cn.ball.intersect(cn.para).intersect(b.mf)); } catch (er) { console.warn('corner', er); }
+          }
           if (res.isEmpty()) throw new Error('Radius too large'); b.mf = res;
         }
         return { bodies, ghosts: [] };
