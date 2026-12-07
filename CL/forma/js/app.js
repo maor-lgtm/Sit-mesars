@@ -202,7 +202,7 @@ class App {
     this.refreshUI();
   }
   toolHint() {
-    const H = { line: 'Tap points or draw a line with the pencil. Tap the last point again to finish.', rect: 'Tap two corners, or drag.', crect: 'Tap the center, then a corner.', circle: 'Tap the center, then the radius.', arc: 'Tap the start, the end, then a point on the arc.', polygon: 'Tap the center, then a corner.', slot: 'Tap two centers, then the width.', spline: 'Tap points; tap the last point again to finish.', measure: 'Tap items to measure: vertices, edges, faces or bodies.' };
+    const H = { line: 'Drag with the pencil to draw lines. Tap to select or finish.', rect: 'Tap two corners, or drag.', crect: 'Tap the center, then a corner.', circle: 'Tap the center, then the radius.', arc: 'Tap the start, the end, then a point on the arc.', polygon: 'Tap the center, then a corner.', slot: 'Tap two centers, then the width.', spline: 'Tap points; tap the last point again to finish.', measure: 'Tap items to measure: vertices, edges, faces or bodies.' };
     return H[this.tool] || '';
   }
   setHint(t) { const el = $('#hint'); el.textContent = t || ''; el.classList.toggle('on', !!t); }
@@ -735,6 +735,14 @@ class App {
       // אצבע לא מציירת: רק העיפרון מוסיף נקודות. אצבע בוחרת קווים (לאילוצים), ועל שטח ריק יוצאת מהכלי
       if (ev.type === 'touch') { this.fingerSketchTap(ev); return; }
       // עיפרון: טאפ על קו קיים (לא על הקצה שלו) או על צלע של גוף = בחירה; בכל מקום אחר = ציור
+      // קו: רק גרירה בעט מציירת. טאפ לא מצייר — מסיים שרשרת קווים פתוחה, בוחר קו (חץ הזזה) או מתחיל אקסטרוד
+      if (this.tool === 'line') {
+        if (this.draw) { this.endDraw(); this.refreshAll(); }
+        if (this.penSelectTap(ev)) return;
+        if (this.penExtrudeTap(ev)) return;
+        if (this.sel.length) { this.sel = []; this.softSel = false; this.refreshAll(); }
+        return;
+      }
       if (!this.draw && this.penSelectTap(ev)) return;
       if (!this.draw && this.penExtrudeTap(ev)) return;
       this.drawTap(ev); return;
@@ -745,11 +753,7 @@ class App {
       if (this.penExtrudeTap(ev)) return;
       if (this.sel.length || (this._closedT && performance.now() - this._closedT < 1500)) { this._closedT = 0; this.sel = []; this.softSel = false; this.refreshAll(); return; }
     }
-    // עיפרון על שטח ריק/רשת במצב מודל = נכנסים אוטומטית למצב סקיצה ומתחילים קו
-    if (ev.type === 'pen' && !this.op && !this.pickAt(ev.sx, ev.sy)) {
-      const g = this.scene.toPlane(GROUND, ev.sx, ev.sy);
-      if (g && !g.grazing) { this.sketchMode = true; this.tool = 'line'; this.sel = []; this.softSel = false; this.beginDraw(ev, 'line', false); this.setHint(this.toolHint()); this.refreshAll(); return; }
-    }
+    // טאפ בעיפרון על שטח ריק לא מתחיל קו (רק גרירה בעט מציירת)
     this.tapSelect(ev);
   }
   // במצב סקיצה, כשלא מסתכלים ישר על המישור (למשל באיזומטריה): הקשת עיפרון בתוך אזור סגור = Extrude, בלי לצאת מהסקיצה.
