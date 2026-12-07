@@ -167,13 +167,21 @@ export function installDraw(P) {
     if (D.tool === 'line' && !this.tool) { this.commitCurves([{ t: 'line', a: last, b: p }]); this.endDraw(); return; }
     this.addPoint(p);
   };
+  P.shapeClosed = function () {
+    this.endDraw(); this.tool = null; this.sel = []; this.softSel = false; this._closedT = performance.now();
+    this.setHint('Shape closed · tap a line to move it, or pick a tool to draw'); this.refreshAll();
+  };
   P.addPoint = function (p) {
     const D = this.draw; const last = D.pts[D.pts.length - 1]; const tiny = this.scene.wpp * 2;
     switch (D.tool) {
       case 'line':
         if (d2(p, last) < tiny) { this.endDraw(); return; }
         this.commitCurves([{ t: 'line', a: last, b: p }]);
-        if (D.chain0 && d2(p, D.chain0) < tiny && D.pts.length) { this.endDraw(); return; }
+        {
+          // צורה נסגרה (חזרנו לנקודת ההתחלה, או לקצה של קו קיים) → העט מפסיק לצייר קווים
+          const sk = D.sk; const ends = sk ? sk.curves.filter((c) => c.t === 'line').reduce((n, c) => n + (d2(c.a, p) < tiny ? 1 : 0) + (d2(c.b, p) < tiny ? 1 : 0), 0) : 0;
+          if ((D.chain0 && d2(p, D.chain0) < tiny && D.pts.length) || ends >= 2) { this.shapeClosed(); return; }
+        }
         D.pts = [p]; D.cands = null; break;
       case 'rect': case 'crect': {
         if (d2(p, last) < tiny) return;

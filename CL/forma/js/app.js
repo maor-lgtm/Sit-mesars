@@ -739,6 +739,12 @@ class App {
       if (!this.draw && this.penExtrudeTap(ev)) return;
       this.drawTap(ev); return;
     }
+    // מצב סקיצה בלי כלי: עיפרון על קו = בחירה + חץ הזזה; בתוך צורה סגורה (במבט אלכסוני) = אקסטרוד; על ריק כשמשהו בחור = ביטול בחירה
+    if (ev.type === 'pen' && this.sketchMode && !this.op && !this.tool) {
+      if (this.penSelectTap(ev)) return;
+      if (this.penExtrudeTap(ev)) return;
+      if (this.sel.length || (this._closedT && performance.now() - this._closedT < 1500)) { this._closedT = 0; this.sel = []; this.softSel = false; this.refreshAll(); return; }
+    }
     // עיפרון על שטח ריק/רשת במצב מודל = נכנסים אוטומטית למצב סקיצה ומתחילים קו
     if (ev.type === 'pen' && !this.op && !this.pickAt(ev.sx, ev.sy)) {
       const g = this.scene.toPlane(GROUND, ev.sx, ev.sy);
