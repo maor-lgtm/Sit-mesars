@@ -373,7 +373,7 @@ export function installDraw(P) {
         }
         if (grp && grp.type === 'rect') continue;
         if (c.t === 'line') this.dimLine(sk.frame, c.a, c.b, 'dm:', c.id, fmt(d2(c.a, c.b)) + ' mm', () => this.numpad('Length', d2(c.a, c.b), 'mm', (v) => this.editLine(sk, c, v)), this.dimSide(sk.frame, c.a, c.b));
-        if (c.t === 'circle') pill(c.id, 'Ø' + fmt(2 * c.r), [c.c[0] + c.r * 0.7071, c.c[1] + c.r * 0.7071], () => this.numpad('Diameter', 2 * c.r, 'mm', (v) => { if (v <= 0) return; if (c.lock) { this.toast('This curve is locked'); return; } this.withSolve(sk, () => { this.setValRule(sk, 'rad', c.id, v / 2); c.r = v / 2; }, [c.id + ':c']); }));
+        if (c.t === 'circle') pill(c.id, 'Ø' + fmt(2 * c.r), [c.c[0] + c.r * 0.7071, c.c[1] + c.r * 0.7071], () => this.numpad('Diameter', 2 * c.r, 'mm', (v) => { if (v <= 0) return; if (c.lock) { this.toast('This curve is locked'); return; } if (this.firstDimScale(sk, c, v / 2 / c.r, c.c, () => this.setValRule(sk, 'rad', c.id, v / 2))) return; this.withSolve(sk, () => { this.setValRule(sk, 'rad', c.id, v / 2); c.r = v / 2; }, [c.id + ':c']); }));
         if (c.t === 'arc') { const m = (c.a0 + c.a1 + (c.a1 < c.a0 ? 2 * Math.PI : 0)) / 2; pill(c.id, 'R' + fmt(c.r), [c.c[0] + c.r * Math.cos(m), c.c[1] + c.r * Math.sin(m)], () => this.numpad('Radius', c.r, 'mm', (v) => this.editArc(sk, c, v))); }
       }
     }
@@ -569,8 +569,26 @@ export function installDraw(P) {
     }
   };
   P.setValRule = function (sk, t, cid, v) { sk.rules = (sk.rules || []).filter((r) => !(r.t === t && r.refs[0] === cid)); sk.rules.push({ id: this.newId('k'), t, refs: [cid], v }); };
+  // המידה הראשונה בצורה (כמו ב-Shapr3D): אם אין עדיין מידות על הצורה — כל הצורה גדלה/קטנה באותו יחס סביב נקודת עוגן
+  P.firstDimScale = function (sk, c, k, anchor, addRule) {
+    if (!(k > 0) || !isFinite(k) || Math.abs(k - 1) < 1e-12) return false;
+    const comp = this.shapeOf(sk, c); const ids = new Set(comp.map((x) => x.id));
+    if (comp.some((x) => x.lock)) return false;
+    if ((sk.rules || []).some((r) => ['len', 'rad'].includes(r.t) && r.refs.some((x) => ids.has(String(x).split(':')[0])))) return false;
+    const ats = (sk.rules || []).filter((r) => r.t === 'at' && r.refs.some((x) => ids.has(String(x).split(':')[0])));
+    if (ats.length > 1) return false;
+    const A = ats.length ? ats[0].p : anchor;
+    const S = (q) => [A[0] + (q[0] - A[0]) * k, A[1] + (q[1] - A[1]) * k];
+    return this.withSolve(sk, () => {
+      for (const x of comp) { if (x.a) x.a = S(x.a); if (x.b) x.b = S(x.b); if (x.c) x.c = S(x.c); if (x.pts) x.pts = x.pts.map(S); if (x.r) x.r *= k; if (x.rx) x.rx *= k; if (x.ry) x.ry *= k; }
+      if (sk.groups) for (const x of comp) { const g = x.g && sk.groups[x.g]; if (g && !g._sc) { g._sc = 1; if (g.c) g.c = S(g.c); if (g.anchor) g.anchor = S(g.anchor); if (g.r) g.r *= k; } }
+      if (sk.groups) for (const g of Object.values(sk.groups)) delete g._sc;
+      addRule();
+    }, []) || true;
+  };
   P.editLine = function (sk, c, L) {
     if (!(L > 0)) return; if (c.lock) { this.toast('This curve is locked'); return; }
+    if (this.firstDimScale(sk, c, L / d2(c.a, c.b), c.a, () => this.setValRule(sk, 'len', c.id, L))) return;
     this.withSolve(sk, () => { this.setValRule(sk, 'len', c.id, L); this._editLineGeo(sk, c, L); }, [c.id + ':a']);
   };
   P._editLineGeo = function (sk, c, L) {
@@ -593,10 +611,16 @@ export function installDraw(P) {
   };
   P.editArc = function (sk, c, r) {
     if (!(r > 0)) return; if (c.lock) { this.toast('This curve is locked'); return; }
+    if (this.firstDimScale(sk, c, r / c.r, c.c, () => this.setValRule(sk, 'rad', c.id, r))) return;
     this.withSolve(sk, () => { this.setValRule(sk, 'rad', c.id, r); const [a0, b0] = arcEnds(c); c.r = r; const [a1, b1] = arcEnds(c); this.movePt(sk, a0, a1, c); this.movePt(sk, b0, b1, c); }, [c.id + ':c']);
   };
   P.editRect = function (sk, g, which, v) {
     if (!(v > 0)) return;
+    { const grp = sk.groups[g]; const ls = sk.curves.filter((x) => x.g === g); const xs = ls.flatMap((l) => [l.a[0], l.b[0]]), ys = ls.flatMap((l) => [l.a[1], l.b[1]]);
+      const cur = which === 'w' ? Math.max(...xs) - Math.min(...xs) : Math.max(...ys) - Math.min(...ys);
+      const anc = grp.center ? [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] : grp.anchor || [Math.min(...xs), Math.min(...ys)];
+      const L = ls.find((l) => which === 'w' ? Math.abs(l.a[1] - l.b[1]) < 1e-9 : Math.abs(l.a[0] - l.b[0]) < 1e-9);
+      if (ls.length && L && this.firstDimScale(sk, ls[0], v / cur, anc, () => this.setValRule(sk, 'len', L.id, v))) return; }
     this.withSolve(sk, () => this._editRectGeo(sk, g, which, v), []);
   };
   P._editRectGeo = function (sk, g, which, v) {
