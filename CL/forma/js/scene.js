@@ -191,6 +191,8 @@ export class Scene3D {
     this.groups.grid.add(mk(minor, 0x8e8e8e, 0.2), mk(maj, 0x6e6e6e, 0.34));
     const L = n * step;
     this.groups.grid.add(mk([cx - L, 0, 0, cx + L, 0, 0], 0xe5484d, 0.7), mk([0, cy - L, 0, 0, cy + L, 0], 0x30a46c, 0.7));
+    // ציר Z כחול שעולה מהראשית (כמו ב-Shapr3D)
+    const zL = Math.max(L, Math.abs(this.target.z) * 2 + this.viewH * 2); this.groups.grid.add(mk([0, 0, 0, 0, 0, zL], 0x3d6bff, 0.75));
   }
 
   // ---------- גופים ----------
