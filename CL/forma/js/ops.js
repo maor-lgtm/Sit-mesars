@@ -624,9 +624,28 @@ export function installOps(P) {
           const b = bodies.find((x) => x.id === bid); if (!b) continue;
           const m = meshOf(b.mf); const bb = b.mf.boundingBox(); const scale = Math.max(...bb.max.map((x, k) => Math.abs(x - bb.min[k])), 1);
           const cuts = [], adds = [];
+          // קצוות משותפים בין צלעות ישרות שנבחרו (לחיבור "מיטר" בפינה)
+          const PK = (p) => p.map((x) => Math.round(x * 1e3)).join(',');
+          const ends = new Map(); for (const e of list) if (e.edge.kind === 'line') for (const k of ['a', 'b']) { const key = PK(e.edge[k]); if (!ends.has(key)) ends.set(key, []); ends.get(key).push(e); }
           for (const e of list) {
             let t; try { t = edgeTool(b.mf, m, e.edge, r, kind, scale); } catch (er) { throw new Error(er.message === 'flatEdge' ? 'This edge is smooth — pick a sharp edge' : 'This edge can’t be rounded'); }
-            (t.op === 'cut' ? cuts : adds).push(t.tool);
+            let tool = t.tool;
+            // פינה שבה נפגשות שתי צלעות: מאריכים את הכלי מעבר לפינה וחותכים באלכסון (מיטר) — אחרת נשארת "מדרגה" חדה בפינה (למשל בחור מלבני)
+            if (e.edge.kind === 'line') {
+              const A = e.edge.a, B = e.edge.b, L = v3.len(v3.sub(B, A)), ed = v3.norm(v3.sub(B, A));
+              for (const [V, out] of [[A, v3.mul(ed, -1)], [B, ed]]) {
+                const nb = (ends.get(PK(V)) || []).filter((x) => x !== e); if (nb.length !== 1) continue;
+                const o = nb[0].edge; const W = PK(o.a) === PK(V) ? o.b : o.a; const d2 = v3.norm(v3.sub(W, V)); const d1 = v3.mul(out, -1);
+                if (Math.abs(v3.dot(d1, d2)) > 0.999) continue;
+                const mn = v3.norm(v3.sub(d1, d2)); const sh = Math.min(L, r * 2);
+                try {
+                  let ext = tool.translate(v3.mul(out, sh));
+                  ext = ext.trimByPlane(mn, v3.dot(mn, V)).trimByPlane(out, v3.dot(out, V));
+                  if (!ext.isEmpty()) tool = tool.add(ext);
+                } catch (er) { console.warn('miter', er); }
+              }
+            }
+            (t.op === 'cut' ? cuts : adds).push(tool);
           }
           let res = b.mf; if (cuts.length) res = res.subtract(unionAll(cuts)); if (adds.length) res = res.add(unionAll(adds));
           // פינה שבה נפגשים 3 פילטים: כדור חלק במקום המפגש החד של שלושת הגלילים (כמו ב-Shapr3D)
