@@ -407,11 +407,56 @@ export function installDraw(P) {
       sk.rules.push({ id: this.newId('k'), t: 'dd', refs: [cA.id, cB.id], v: g2.v });
     }, [moveA ? cB.id : cA.id, M.id]);
   };
+  // ---------- זווית בין שני קווים ----------
+  P.angGeom = function (A, B) {
+    const dA = [A.b[0] - A.a[0], A.b[1] - A.a[1]], dB = [B.b[0] - B.a[0], B.b[1] - B.a[1]];
+    const cr = dA[0] * dB[1] - dA[1] * dB[0]; const lA = Math.hypot(...dA), lB = Math.hypot(...dB);
+    if (lA < 1e-9 || lB < 1e-9 || Math.abs(cr) < 1e-6 * lA * lB) return null;
+    const t = ((B.a[0] - A.a[0]) * dB[1] - (B.a[1] - A.a[1]) * dB[0]) / cr; const P = [A.a[0] + dA[0] * t, A.a[1] + dA[1] * t];
+    const e1 = d2(A.a, P) <= d2(A.b, P) ? 'a' : 'b', e2 = d2(B.a, P) <= d2(B.b, P) ? 'a' : 'b';
+    const far = (c, e) => (e === 'a' ? c.b : c.a);
+    let u1 = [far(A, e1)[0] - P[0], far(A, e1)[1] - P[1]], u2 = [far(B, e2)[0] - P[0], far(B, e2)[1] - P[1]];
+    if (Math.hypot(...u1) < 1e-9) u1 = e1 === 'a' ? dA : [-dA[0], -dA[1]]; if (Math.hypot(...u2) < 1e-9) u2 = e2 === 'a' ? dB : [-dB[0], -dB[1]];
+    const c2 = u1[0] * u2[1] - u1[1] * u2[0]; const s = c2 >= 0 ? 1 : -1;
+    const ang = Math.atan2(s * c2, u1[0] * u2[0] + u1[1] * u2[1]);
+    return { P, e1, e2, s, ang, u1: [u1[0] / Math.hypot(...u1), u1[1] / Math.hypot(...u1)], u2: [u2[0] / Math.hypot(...u2), u2[1] / Math.hypot(...u2)] };
+  };
+  P.renderAngDim = function (sk, A, B, g) {
+    const S = this.scene; const f = sk.frame; const R = S.wpp * 46; const a0 = Math.atan2(g.u1[1], g.u1[0]);
+    const pts = []; const n = 24; const W = (q) => toWorld(f, q[0], q[1]);
+    for (let i = 0; i < n; i++) { const t0 = a0 + g.s * g.ang * i / n, t1 = a0 + g.s * g.ang * (i + 1) / n; pts.push(...W([g.P[0] + R * Math.cos(t0), g.P[1] + R * Math.sin(t0)]), ...W([g.P[0] + R * Math.cos(t1), g.P[1] + R * Math.sin(t1)])); }
+    S.groups.dims.add(S.segs(pts, 0x3a3f4b, 1.3, { depthTest: false, order: 18 }));
+    const am = a0 + g.s * g.ang / 2; const at = [g.P[0] + R * 1.45 * Math.cos(am), g.P[1] + R * 1.45 * Math.sin(am)];
+    const deg = g.ang * 180 / Math.PI;
+    const el = S.label('dm:ang', fmt(deg, 1) + '°', W(at), 'dimpill', (e) => { e.addEventListener('pointerdown', (ev) => ev.stopPropagation()); e.addEventListener('click', () => e._fn && e._fn()); });
+    el._fn = () => this.numpad('Angle', +deg.toFixed(2), '°', (v) => this.editAngle(sk, A, B, v));
+  };
+  P.editAngle = function (sk, A, B, deg) {
+    if (!(deg > 0 && deg < 180)) { this.toast('Angle must be between 0° and 180°'); return; }
+    const g = this.angGeom(A, B); if (!g) return;
+    const hasHV = (c) => (sk.rules || []).some((r) => (r.t === 'h' || r.t === 'v') && r.refs[0] === c.id);
+    // מסובבים את הקו השני (או את הראשון, אם רק השני קבוע אופקי/אנכי)
+    const rotB = !(hasHV(B) && !hasHV(A)); const Rl = rotB ? B : A; const F = rotB ? A : B;
+    if (Rl.lock) { this.toast('This line is locked'); return; }
+    const delta = g.s * (deg * Math.PI / 180 - g.ang) * (rotB ? 1 : -1); const cs = Math.cos(delta), sn = Math.sin(delta);
+    const rot = (p) => { const x = p[0] - g.P[0], y = p[1] - g.P[1]; return [g.P[0] + x * cs - y * sn, g.P[1] + x * sn + y * cs]; };
+    const same = (r, x, y) => (r.refs[0] === x.id && r.refs[1] === y.id) || (r.refs[0] === y.id && r.refs[1] === x.id);
+    this.withSolve(sk, () => {
+      // אילוצים שסותרים זווית חדשה: מאונך/מקביל ביניהם, אופקי/אנכי על הקו שמסתובב, זווית קודמת
+      sk.rules = (sk.rules || []).filter((r) => !(['perp', 'par', 'ang'].includes(r.t) && same(r, A, B)) && !((r.t === 'h' || r.t === 'v') && r.refs[0] === Rl.id));
+      const na = rot(Rl.a), nb = rot(Rl.b); this.setEnd(sk, Rl, 'a', na); this.setEnd(sk, Rl, 'b', nb);
+      for (const gid of [A.g, B.g].filter(Boolean)) for (const c of sk.curves) if (c.g === gid) delete c.g; // כבר לא מלבן
+      const g2 = this.angGeom(A, B);
+      sk.rules.push({ id: this.newId('k'), t: 'ang', refs: [A.id, B.id], e1: g2.e1, e2: g2.e2, s: g2.s, v: deg * Math.PI / 180 });
+    }, [F.id], "Can't set this angle — it conflicts with other constraints");
+  };
   P.renderRelDim = function () {
     const cs = this.sel.filter((s) => s.kind === 'curve'), es = this.sel.filter((s) => s.kind === 'edge' && s.edge && s.edge.kind === 'line');
     if (cs.length === 2 && !es.length && cs[0].skId === cs[1].skId) {
       const sk = this.sk(cs[0].skId); const A = sk && sk.curves.find((x) => x.id === cs[0].cid), B = sk && sk.curves.find((x) => x.id === cs[1].cid);
       if (!A || !B || ![A, B].every((c) => c.t === 'line' || c.t === 'circle' || c.t === 'arc')) return;
+      // שני קווים לא מקבילים = מידת זווית (לחיצה → שינוי הזווית)
+      if (A.t === 'line' && B.t === 'line') { const ag = this.angGeom(A, B); if (ag) { this.renderAngDim(sk, A, B, ag); return; } }
       if (this.shapeOf(sk, A).includes(B)) return; // אותה צורה — יש כבר מידות משלה
       const g = this.pairGeom(A, B); if (!g || g.d < 1e-6) return;
       this.dimLine(sk.frame, g.F, g.P, 'dm:', 'pair', fmt(g.d) + ' mm', () => this.numpad('Distance', g.d, 'mm', (v) => this.editPair(sk, A, B, v)), 1, true);

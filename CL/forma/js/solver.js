@@ -75,6 +75,14 @@ function residuals(rule, X, A) {
       if (b.a) { const dx = b.b[0] - b.a[0], dy = b.b[1] - b.a[1], n = hyp(dx, dy) || 1; return [sw * ((P[0] - b.a[0]) * -dy + (P[1] - b.a[1]) * dx) / n - rule.v]; }
       return [hyp(P[0] - b.c[0], P[1] - b.c[1]) - Math.abs(rule.v)];
     }
+    // זווית בין שני קווים: כיוונים מהקצה הקרוב לנקודת המפגש אל הקצה הרחוק
+    case 'ang': {
+      const g1 = L(0), g2 = L(1);
+      const n1 = rule.e1 === 'a' ? g1.a : g1.b, f1 = rule.e1 === 'a' ? g1.b : g1.a, n2 = rule.e2 === 'a' ? g2.a : g2.b, f2 = rule.e2 === 'a' ? g2.b : g2.a;
+      const u1 = [f1[0] - n1[0], f1[1] - n1[1]], u2 = [f2[0] - n2[0], f2[1] - n2[1]];
+      const a = Math.atan2(rule.s * (u1[0] * u2[1] - u1[1] * u2[0]), u1[0] * u2[0] + u1[1] * u2[1]);
+      return [(a - rule.v) * Math.min(hyp(...u1), hyp(...u2))];
+    }
     case 'mid': { const g = L(0); const q = pt(X, R[1]); return [(g.a[0] + g.b[0]) / 2 - q[0], (g.a[1] + g.b[1]) / 2 - q[1]]; }
     case 'conc': { const a = L(0), b = L(1); return [a.c[0] - b.c[0], a.c[1] - b.c[1]]; }
     case 'tan': {
