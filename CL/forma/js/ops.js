@@ -111,6 +111,14 @@ export function installOps(P) {
     const op = this.op;
     if (this.gizmoHit(ev)) return;
     if (op.tap) { op.tap(ev); return; }
+    // עריכה ישירה בסקיצה (גרירת סקיצה וכו'): הקשה סוגרת את הפעולה (השינויים כבר נשמרו) ומעבירה את ההקשה הלאה
+    if (op.sketchEdit) {
+      this.cancelOp(true); this.sel = []; this.refreshAll();
+      if (ev.type === 'touch') { this.fingerSketchTap(ev); return; }
+      if (this.penSelectTap(ev)) return;
+      if (this.penExtrudeTap(ev)) return;
+      return;
+    }
     if (op.auto) {
       // מצב ישיר: הקשה על אזור/פאה מוסיפה, על משהו אחר — עוברת לבחירה רגילה
       const it = this.pickAt(ev.sx, ev.sy);
@@ -558,39 +566,52 @@ export function installOps(P) {
     return out;
   };
   // הוספת צלעות לבחירה (או הסרה, אם כולן כבר בחורות)
+  // מפתח גיאומטרי לצלע (בלי תלות בכיוון ובייצוג) — כדי שאותה צלע לא תיבחר פעמיים
+  const edgeKey = (it) => {
+    if (it.kind !== 'edge' || !it.edge) return null;
+    const p = edgePts(it.edge); const r = (i) => [p[i], p[i + 1], p[i + 2]].map((x) => Math.round(x * 100) / 100).join(',');
+    const a = r(0), b = r(p.length - 3), m = r(Math.floor(p.length / 6) * 3);
+    return it.bodyId + '|' + [a, b].sort().join('|') + '|' + (p.length > 6 ? m : '');
+  };
+  const kOf = (me, x) => edgeKey(x) || me.itemKey(x);
   P.toggleEdges = function (items, forceAdd) {
-    const keys = new Set(this.sel.map((x) => this.itemKey(x)));
-    const all = items.every((it) => keys.has(this.itemKey(it)));
-    if (all && !forceAdd) { const rm = new Set(items.map((it) => this.itemKey(it))); this.sel = this.sel.filter((x) => !rm.has(this.itemKey(x))); }
-    else for (const it of items) if (!keys.has(this.itemKey(it))) this.sel.push(it);
+    const keys = new Set(this.sel.map((x) => kOf(this, x)));
+    const all = items.every((it) => keys.has(kOf(this, it)));
+    if (all && !forceAdd) { const rm = new Set(items.map((it) => kOf(this, it))); this.sel = this.sel.filter((x) => !rm.has(kOf(this, x))); }
+    else for (const it of items) { const k = kOf(this, it); if (!keys.has(k)) { keys.add(k); this.sel.push(it); } }
   };
   P.edgeOp = function (kind0) {
     const me = this; const both = kind0 === 'edge'; let r = both ? 0 : null; let kind = both ? 'fillet' : kind0;
     const edges = () => me.sel.filter((s) => s.kind === 'edge');
     const signed = () => (kind === 'chamfer' ? -(r || 0) : r || 0);
-    const setSigned = (v) => { if (v < 0) { kind = 'chamfer'; r = -v; } else { if (v > 0) kind = 'fillet'; r = v; } };
+    // רדיוס מקסימלי: חצי מהעובי הקטן של הגוף (אחרת שני פילטים נחתכים זה בזה ונוצרים "שקעים")
+    const maxR = () => { let m = Infinity; for (const e of edges()) { const b = me.body(e.bodyId); if (!b) continue; const bb = b.mf.boundingBox(); for (let k = 0; k < 3; k++) m = Math.min(m, (bb.max[k] - bb.min[k]) / 2); } return isFinite(m) ? m * 0.98 : Infinity; };
+    const cap = (v) => { const m = maxR(); if (v > m) { if (!me._capT || performance.now() - me._capT > 2500) { me._capT = performance.now(); me.toast('Max radius for this body: ' + fmt(m) + ' mm', 1400); } return m; } return v; };
+    const setSigned = (v) => { if (v < 0) { kind = 'chamfer'; r = cap(-v); } else { if (v > 0) kind = 'fillet'; r = cap(v); } };
     return {
       get title() { return kind === 'fillet' ? 'Fillet' : 'Chamfer'; }, get icon() { return kind; }, pickKinds: ['edge'],
       need: () => (edges().length ? '' : 'Tap the edges to round'),
-      fields: [{ get label() { return kind === 'fillet' ? 'Radius' : 'Distance'; }, unit: 'mm', get: () => r ?? 0, set: (v) => { r = Math.max(0, v); } }],
+      fields: [{ get label() { return kind === 'fillet' ? 'Radius' : 'Distance'; }, unit: 'mm', get: () => r ?? 0, set: (v) => { r = cap(Math.max(0, v)); } }],
       chips: both ? [{ options: [['fillet', 'Fillet'], ['chamfer', 'Chamfer']], get: () => kind, set: (v) => { kind = v; } }] : undefined,
       isZero: both ? () => !r : undefined,
       // בזמן פילט/צ'מפר: הקשה על צלע מוסיפה אותה (באותו רדיוס), על פאה — את כל הצלעות שלה, הקשה כפולה — כל הגוף
       tap: (ev) => {
+        // בזמן תצוגה מקדימה הגוף על המסך כבר מעוגל — בוחרים מול הגוף המקורי
+        if (r) me.scene.setBodies(me.doc.bodies);
         const it = me.pickAt(ev.sx, ev.sy, ['edge', 'face']);
-        if (!it) { if (r) { me.commitOp(); me.sel = []; me.refreshAll(); } else me.cancelAll(); return; }
+        if (!it) { if (r && edges().length) { me.commitOp(); me.sel = []; me.refreshAll(); } else me.cancelAll(); return; }
         if (it.kind === 'edge') me.toggleEdges([it]);
         else if (it.kind === 'face') me.toggleEdges(me.edgeItemsOf(it.bodyId, it.face));
-        if (!edges().length) { me.cancelOp(true); me.sel = []; me.refreshAll(); return; }
+        // גם אם לא נשארו צלעות — הפעולה נשארת פתוחה (אולי זו הקשה ראשונה מתוך הקשה כפולה = כל הגוף)
         me.refreshSketches(); me.opChanged(); me.renderInfo();
       },
-      selectBody: (bodyId) => { me.toggleEdges(me.edgeItemsOf(bodyId, null), true); me.refreshSketches(); me.opChanged(); me.renderInfo(); me.toast('All edges of the body', 1000); },
+      selectBody: (bodyId) => { if (r) me.scene.setBodies(me.doc.bodies); me.toggleEdges(me.edgeItemsOf(bodyId, null), true); me.refreshSketches(); me.opChanged(); me.renderInfo(); me.toast('All edges of the body', 1000); },
       gizmo: () => {
         const e = edges()[0]; if (!e) return null; const b = me.body(e.bodyId); if (!b) return null;
         const c = center(b.mf); const ed = e.edge.kind === 'line' ? v3.norm(v3.sub(e.edge.b, e.edge.a)) : e.edge.ax;
         let dir = v3.sub(e.point, c); dir = v3.norm(v3.sub(dir, v3.mul(ed, v3.dot(dir, ed))));
         if (both) return { kind: 'arrow', origin: e.point, dir, value: () => signed(), set: (v) => setSigned(v), tag: () => (r ? (kind === 'fillet' ? 'Fillet' : 'Chamfer') : 'Fillet ↑ · Chamfer ↓'), abs: true };
-        return { kind: 'arrow', origin: e.point, dir, value: () => r || 0, set: (v) => { r = Math.max(0, v); } };
+        return { kind: 'arrow', origin: e.point, dir, value: () => r || 0, set: (v) => { r = cap(Math.max(0, v)); } };
       },
       compute: () => {
         const E = edges(); if (!E.length) return null;

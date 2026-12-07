@@ -248,7 +248,10 @@ export function installDraw(P) {
     const S = this.scene; const L = d2(a, b); if (L < 1e-9) return;
     const W = (p) => toWorld(frame, p[0], p[1]); const wpp = S.wpp;
     const u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; const n = [-u[1] * side, u[0] * side];
-    const off = wpp * 26, gap = wpp * 5, ext = wpp * 7, ah = Math.min(wpp * 10, L * 0.3), aw = ah * 0.42;
+    // מרחק קבוע על המסך גם במבט אלכסוני (אחרת המידה יושבת על הקו ומסתירה אותו)
+    const m0 = L / 2; const sp0 = S.project(W([a[0] + u[0] * m0, a[1] + u[1] * m0])), sp1 = S.project(W([a[0] + u[0] * m0 + n[0] * wpp, a[1] + u[1] * m0 + n[1] * wpp]));
+    const pxn = Math.max(0.08, Math.hypot(sp1[0] - sp0[0], sp1[1] - sp0[1]));
+    const off = wpp * Math.min(34 / pxn, 150), gap = wpp * 5, ext = wpp * 7, ah = Math.min(wpp * 10, L * 0.3), aw = ah * 0.42;
     const P2 = (p, k, m = 0) => [p[0] + n[0] * k + u[0] * m, p[1] + n[1] * k + u[1] * m];
     const A = P2(a, off), B = P2(b, off);
     const segs = [];

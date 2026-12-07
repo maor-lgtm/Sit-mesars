@@ -156,8 +156,12 @@ export function installCons(P) {
         let p, t;
         if (isLine(c)) { p = mul(add(c.a, c.b), 0.5); t = unit(sub(c.b, c.a)); }
         else { const an = c.t === 'arc' ? (c.a0 + c.a1) / 2 + (c.a1 < c.a0 ? Math.PI : 0) : -Math.PI / 4; p = [c.c[0] + c.r * Math.cos(an), c.c[1] + c.r * Math.sin(an)]; t = [-Math.sin(an), Math.cos(an)]; }
-        const k = cnt.get(cid) || 0; cnt.set(cid, k + 1);
-        const nrm = [-t[1], t[0]]; const q = add(add(p, mul(nrm, -wpp * 16)), mul(t, wpp * 22 * (k - 0.5) + wpp * 14));
+        const w = String(glyph).length > 2 ? 30 + String(glyph).length * 6.5 : 24; const k0 = cnt.get(cid) || 34; cnt.set(cid, k0 + w + 6); const k = k0 + w / 2;
+        // היסט במרחק קבוע על המסך (גם במבט אלכסוני): הצידה מהקו ולא באמצע שלו — כדי שהקשה על הקו תבחר אותו
+        const nrm = [-t[1], t[0]]; const sp = S.project(toWorld(sk.frame, p[0], p[1]));
+        const px = (v) => { const q2 = S.project(toWorld(sk.frame, p[0] + v[0] * wpp, p[1] + v[1] * wpp)); return Math.max(0.05, Math.hypot(q2[0] - sp[0], q2[1] - sp[1])); };
+        const an = Math.min(24 / px(nrm), 120), at = Math.min(1 / px(t), 6);
+        const q = add(add(p, mul(nrm, -wpp * an)), mul(t, wpp * at * k));
         const el = S.label('rk:' + rule.id + ':' + cid, glyph, toWorld(sk.frame, q[0], q[1]), 'rbadge ' + (cls || ''), (e) => { e.addEventListener('pointerdown', (ev) => ev.stopPropagation()); e.addEventListener('click', () => e._fn && e._fn(e)); });
         el._fn = (e) => this.ruleMenu(e, sk, rule);
       };
