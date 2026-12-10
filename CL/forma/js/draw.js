@@ -175,6 +175,8 @@ export function installDraw(P) {
     if (d2(p, last) < this.scene.wpp * 3) { if (D.pts.length === 1 && (this.tool ? false : true)) this.endDraw(); return; }
     if (D.tool === 'line' && !this.tool) { this.commitCurves([{ t: 'line', a: last, b: p }]); this.endDraw(); return; }
     this.addPoint(p);
+    // קו: כל גרירה = קו אחד. כשהעט מורם (גם כשהוא מרחף מעל המסך) לא ממשיכים קו — הקו הבא רק בנגיעה חדשה
+    if (this.draw === D && D.tool === 'line') { this.endDraw(); this.refreshAll(); }
   };
   P.shapeClosed = function () {
     this.endDraw(); this.tool = null; this.sel = []; this.softSel = false; this._closedT = performance.now();
