@@ -111,6 +111,7 @@ export class Scene3D {
     else this.animateTo(d.y > 0 ? Q : -Q, 0, null, null, 360);
   }
   lookAtFrame(frame, pts, minH, align) {
+    this.normalFrame = { ...frame }; // אחרי Normal To: גרירת עט גם מחוץ לפאה מציירת על המישור הזה
     // מבט ישר בדיוק: בפאה אופקית (למעלה/למטה) הסיבוב סביב Z ננעל לכפולה של 90°, כך שקצוות הגוף ישרים על המסך
     const n = frame.n; const Q = Math.PI / 2; let pitch, yaw;
     if (Math.abs(n[2]) > 0.9995) {
@@ -584,7 +585,8 @@ export class Scene3D {
     } else if (this.mode === 'penPending' && (p.type === 'pen' ? moved > 6 && (moved > 16 || performance.now() - p.t > 140) : moved > 4)) {
       // עיפרון: טאפ זז קצת — נחשב גרירה רק אם זז הרבה או נמשך זמן (אחרת זה טאפ)
       const ok = this.emit('penDragStart', this.downEv);
-      if (ok === false) { this.mode = 'orbit'; this.setPivot(this.downEv.sx, this.downEv.sy); } else { this.mode = 'draw'; this.emit('penDrag', ev); }
+      // העיפרון אף פעם לא מסובב את המבט — סיבוב/הזזה רק באצבעות
+      if (ok === false) { if (p.type === 'pen') this.mode = 'penIgnore'; else { this.mode = 'orbit'; this.setPivot(this.downEv.sx, this.downEv.sy); } } else { this.mode = 'draw'; this.emit('penDrag', ev); }
     }
   }
   onUp(e, cancel) {

@@ -22,10 +22,14 @@ export function installDraw(P) {
       if (sp && (!hit || sp.depth < hit.depth - S.wpp * 2)) return { frame: sp.ground ? GROUND : sp.frame, bodyId: null };
     }
     if (hit && hit.info.planar) return { frame: frameFor(hit.info.normal, hit.point), bodyId: hit.bodyId };
+    const vd = S.viewDir();
+    // פאה מעוגלת: מישור מול המבט דרך הנקודה שנגעו בה
+    if (hit) return { frame: frameFor([vd.x, vd.y, vd.z], hit.point), bodyId: null };
+    // אחרי Normal To (והמבט עדיין ישר): המישור של הפאה/הסקיצה
+    const nf = S.normalFrame; if (nf && Math.abs(vd.x * nf.n[0] + vd.y * nf.n[1] + vd.z * nf.n[2]) > 0.999) return { frame: nf, bodyId: null };
     const g = S.toPlane(GROUND, ev.sx, ev.sy);
-    if (g && !g.grazing && !hit) return { frame: GROUND, bodyId: null };
-    if (hit) return null;
-    const vd = S.viewDir(); return { frame: frameFor([vd.x, vd.y, vd.z], S.target.toArray()), bodyId: null };
+    if (g && !g.grazing) return { frame: GROUND, bodyId: null };
+    return { frame: frameFor([vd.x, vd.y, vd.z], S.target.toArray()), bodyId: null };
   };
   P.beginDraw = function (ev, tool, dragMode) {
     const pl = this.planeAt(ev);

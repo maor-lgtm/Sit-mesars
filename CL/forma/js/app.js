@@ -843,7 +843,10 @@ class App {
     if (this.op) {
       // פאה נבחרה (חץ אקסטרוד מחכה) והעיפרון מתחיל לצייר מחוץ לחץ → מבטלים את החץ ומשרטטים על הפאה
       if (this.op.auto && this.op.isZero() && ev.type !== 'touch' && !this.gizmoHit(ev)) { this.cancelOp(true); this.sel = []; this.softSel = false; this.refreshAll(); }
-      else return this.gizmoGrab(ev, true) ? true : false;
+      else if (this.gizmoGrab(ev, true)) return true;
+      // עיפרון מחוץ לידיות: מאשרים את הפעולה (כמו הקשה) ומתחילים לצייר
+      else if (ev.type === 'pen') { this.tapCommit(); if (this.op) return false; }
+      else return false;
     }
     if (this.tool === 'measure') return false;
     const tool = this.tool && SKETCH_TOOLS.includes(this.tool) ? this.tool : 'line';
