@@ -454,6 +454,10 @@ export class Scene3D {
           m.renderOrder = 5; m.userData.shared = true; this.groups.hl.add(m);
         }
         this.groups.hl.add(this.segs(bv.edges, it.kind === 'body' ? 0x1f7fe0 : C.hover, it.kind === 'body' ? 2.4 : 3, { order: 6 }));
+      } else if (it.kind === 'scan') {
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(it.point, 3));
+        const m = new THREE.Points(g, new THREE.PointsMaterial({ color: C.accent, size: 11, sizeAttenuation: false, depthTest: false, toneMapped: false }));
+        m.renderOrder = 7; this.groups.hl.add(m);
       } else if (it.kind === 'hoverCurve') {
         this.groups.hl.add(this.segs(it.pts, C.hover, 3.4, { order: 6, depthTest: false }));
       } else if (it.kind === 'hoverRegion') {

@@ -16,6 +16,11 @@ export function installDraw(P) {
     const hit = S.pickBody(ev.sx, ev.sy);
     const reg = S.pickRegion(ev.sx, ev.sy);
     if (reg && (!hit || reg.depth <= hit.depth + S.wpp * 3)) return { frame: reg.sk.frame, bodyId: reg.sk.bodyId || null };
+    // סריקת שטח: ציור על קיר/רצפה סרוקים (כשהם לפני הגוף)
+    if (this._scanViews && this._scanViews.size) {
+      const sp = this.scanSketchPlane(ev);
+      if (sp && (!hit || sp.depth < hit.depth - S.wpp * 2)) return { frame: sp.ground ? GROUND : sp.frame, bodyId: null };
+    }
     if (hit && hit.info.planar) return { frame: frameFor(hit.info.normal, hit.point), bodyId: hit.bodyId };
     const g = S.toPlane(GROUND, ev.sx, ev.sy);
     if (g && !g.grazing && !hit) return { frame: GROUND, bodyId: null };

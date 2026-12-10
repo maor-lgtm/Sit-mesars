@@ -996,7 +996,7 @@ export function installOps(P) {
 
   // ======================= מדידה =======================
   P.measureTap = function (ev) {
-    const it = this.pickAt(ev.sx, ev.sy, ['curve', 'edge', 'face']);
+    const it = this.pickAt(ev.sx, ev.sy, ['curve', 'edge', 'face', 'scan']);
     const m = this.measure || (this.measure = { picks: [] });
     if (!it) { this.cancelAll(); return; }
     if (m.picks.length >= 2) m.picks = [];

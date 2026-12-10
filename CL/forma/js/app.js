@@ -9,6 +9,7 @@ import { installDraw } from './draw.js';
 import { installOps } from './ops.js';
 import { installCons } from './constraints.js';
 import { installViz } from './viz.js';
+import { installScan, SCAN_EXT } from './scan.js';
 import { pruneRules } from './solver.js';
 import { VERSION } from './version.js';
 
@@ -43,6 +44,7 @@ const TOOLS = [
   { k: 'union', label: 'Union', op: true }, { k: 'subtract', label: 'Subtract', op: true }, { k: 'intersect', label: 'Intersect', op: true },
   { sec: 'Inspect' },
   { k: 'measure', label: 'Measure' },
+  { k: 'scan', label: 'Site Scan' },
 ];
 const SKETCH_TOOLS = ['line', 'rect', 'crect', 'circle', 'arc', 'polygon', 'slot', 'spline'];
 
@@ -96,7 +98,7 @@ class App {
       if (t.sec) { sec = t.sec; if (sm ? sec === 'Sketch' : sec !== 'Sketch') tb.append(h('div', { cls: 'tsec' }, t.sec)); if (!sm && sec === 'Model') { /* placeholder */ } continue; }
       if (t.k === 'select') { if (!sm) { tb.append(btn(t, !this.tool && (!this.op || this.op.auto))); tb.append(btn({ k: 'sketchmode', icon: 'sketch', label: 'Sketch', wide: true }, false)); tb.append(btn({ k: 'viz', icon: 'viz', label: 'Visualize', wide: true }, false)); } continue; }
       if (sm ? sec !== 'Sketch' : sec === 'Sketch') continue;
-      tb.append(btn(t, this.tool === t.k || (this.op && this.op.name === t.k && !this.op.auto)));
+      tb.append(btn(t, this.tool === t.k || (t.k === 'scan' && this.scanOpen) || (this.op && this.op.name === t.k && !this.op.auto)));
     }
   }
   enterSketch() { if (this.op) this.cancelOp(true); this.sel = []; this.softSel = false; this.sketchMode = true; this.tool = 'line'; this.setHint(this.toolHint()); this.refreshAll(); }
@@ -208,6 +210,7 @@ class App {
     if (k === 'exitsketch') { this.exitSketch(); return; }
     if (k === 'viz') { this.enterViz(); return; }
     if (k === 'exitviz') { this.exitViz(); return; }
+    if (k === 'scan') { this.toggleScanPanel(); this.refreshUI(); return; }
     if (SKETCH_TOOLS.includes(k) || k === 'skfillet' || k === 'offset') this.sketchMode = true;
     const t = TOOLS.find((x) => x.k === k);
     if (t.op) { this.endDraw(); this.tool = null; this.startOp(k); }
@@ -272,13 +275,15 @@ class App {
     if (box.isEmpty()) { this.scene.yaw = -Math.PI / 4 - 0.25; this.scene.pitch = 0.55; this.scene.target.set(0, 0, 0); this.scene.viewH = 260; this.scene.updateCamera(); }
     else { this.scene.fit(box); }
     if (fresh) this.saveNow();
+    this.scanOpen = false; this.scanMode = null; this.renderScanPanel();
+    this.loadScans().then(() => { if (this.doc === doc && box.isEmpty() && doc.scans && doc.scans.length) this.scene.fit(this.modelBox()); });
     if (!localStorage.getItem('forma.tips')) { this.toast('Draw with the Pencil · one finger orbits · two fingers pan & zoom · two-finger tap = undo', 6000); try { localStorage.setItem('forma.tips', '1'); } catch (e) { /* */ } }
   }
   toJSON() {
     const d = this.doc;
-    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, mesh: packBody(b.mf) })) };
+    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, scans: d.scans || [], bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, mesh: packBody(b.mf) })) };
   }
-  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, mf: unpackBody(b.mesh) })) }; }
+  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, scans: j.scans || [], sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, mf: unpackBody(b.mesh) })) }; }
   scheduleSave() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 900); }
   async saveNow(thumb) {
     clearTimeout(this._sv); if (!this.doc) return;
@@ -358,6 +363,7 @@ class App {
     const b = new THREE.Box3();
     for (const bd of this.doc.bodies) if (!bd.hidden) { const bb = bd.mf.boundingBox(); b.expandByPoint(new THREE.Vector3(...bb.min)); b.expandByPoint(new THREE.Vector3(...bb.max)); }
     for (const sk of this.doc.sketches) if (!sk.hidden) for (const c of sk.curves) for (const p of curvePts(c)) b.expandByPoint(new THREE.Vector3(...toWorld(sk.frame, p[0], p[1])));
+    if (this._scanViews && this._scanViews.size) b.union(this.scanBox());
     return b;
   }
   modelSize() { const b = this.modelBox(); return b.isEmpty() ? 100 : Math.max(10, b.getSize(new THREE.Vector3()).length()); }
@@ -370,6 +376,7 @@ class App {
     if (kinds.includes('edge') && hit) { const e = S.pickEdge(sx, sy, tol, hit); if (e) return this.edgeItem(e); }
     if (kinds.includes('edge') && !hit) { const e = S.pickEdge(sx, sy, tol, null); if (e) return this.edgeItem(e); }
     if (kinds.includes('region')) { const r = S.pickRegion(sx, sy); if (r && (!hit || r.depth <= hit.depth + S.wpp * 3)) return { kind: 'region', skId: r.sk.id, key: r.region.key }; }
+    if (kinds.includes('scan')) { const sh = this.pickScan(sx, sy); if (sh && (!hit || sh.depth < hit.depth - S.wpp * 2)) return { kind: 'scan', scanId: sh.scanId, point: sh.point, normal: sh.normal }; }
     if (hit && kinds.includes('face')) return { kind: 'face', bodyId: hit.bodyId, face: hit.face, point: hit.point, normal: hit.info.normal, planar: hit.info.planar };
     if (hit && kinds.includes('body')) return { kind: 'body', bodyId: hit.bodyId };
     return null;
@@ -406,7 +413,7 @@ class App {
   }
   hover(ev) {
     if (this.draw || (this.op && this.op.noHover)) return;
-    const kinds = this.op ? this.op.pickKinds || [] : this.tool === 'measure' ? ['curve', 'edge', 'face'] : this.tool ? [] : ['curve', 'edge', 'region', 'face'];
+    const kinds = this.op ? this.op.pickKinds || [] : this.tool === 'measure' ? ['curve', 'edge', 'face', 'scan'] : this.tool ? [] : ['curve', 'edge', 'region', 'face'];
     let hv = null;
     if (kinds.length) {
       const it = this.pickAt(ev.sx, ev.sy, kinds);
@@ -588,6 +595,7 @@ class App {
       { icon: 'export', label: 'Save design file (.forma)', fn: () => this.saveFile(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
       { sep: 1 },
       { icon: 'import', label: 'Import STEP / IGES / STL', fn: () => this.importAny() },
+      { icon: 'import', label: 'Import site scan (GLB / OBJ / PLY)', fn: () => this.importScan() },
     ]);
   }
   // שמירה: באייפד נפתח חלון השיתוף → "שמור בקבצים" → כל תיקייה, כולל OneDrive/SharePoint/Google Drive/שרת SMB של החברה
@@ -628,8 +636,9 @@ class App {
     const f = await this.pickFile(''); if (!f) return;
     const ext = (f.name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase() || '';
     if (ext === 'forma' || ext === 'json') return this.importProjectFile(f);
-    if (!['step', 'stp', 'iges', 'igs', 'stl'].includes(ext)) { this.toast('Supported: STEP, IGES, STL, .forma'); return; }
+    if (!['step', 'stp', 'iges', 'igs', ...SCAN_EXT].includes(ext)) { this.toast('Supported: STEP, IGES, STL, .forma, scans (GLB, OBJ, PLY)'); return; }
     if (fromHome || !this.doc || this.ws.style.display === 'none') { await this.newProject(); this.doc.name = f.name.replace(/\.[^.]+$/, ''); this.refreshUI(); }
+    if (ext !== 'stl' && SCAN_EXT.includes(ext)) return this.importScan(f);
     if (ext === 'stl') return this.importSTL(f);
     return this.importCAD(f, ext.startsWith('i') ? 'iges' : 'step');
   }
@@ -690,6 +699,7 @@ class App {
   onTap(ev) {
     this.closeMenu();
     if (this.vizMode) { this.vizTap(ev); return; }
+    if (this.scanMode) { this.scanModeTap(ev); return; }
     // Section View פעיל ועדיין אין מישור (או שהחץ פתוח): הקשה על פאה שטוחה ממקמת את מישור החתך
     if (this.secOn && (!this.sec || (this.op && this.op.name === 'section')) && (!this.op || this.op.name === 'section')) {
       if (this.sectionTap(ev)) return;
@@ -911,6 +921,7 @@ installDraw(App.prototype);
 installOps(App.prototype);
 installCons(App.prototype);
 installViz(App.prototype);
+installScan(App.prototype);
 export const app = new App();
 window.__app = app;
 app.start().catch((e) => { console.error(e); document.body.append(h('pre', { style: { padding: '20px', color: '#b00' } }, String(e.stack || e))); });
