@@ -126,7 +126,7 @@ class Pdf {
     if (Pdf.F) return Pdf.F;
     const m = await (await fetch(base + 'metrics.json')).json();
     for (const k of Object.keys(m)) m[k].bytes = new Uint8Array(await (await fetch(base + m[k].file)).arrayBuffer());
-    try { const r = await fetch(base + 'mogli-logo.jpg'); if (r.ok) Pdf.logo = { jpeg: new Uint8Array(await r.arrayBuffer()), w: 476, h: 148 }; } catch (e) {}
+    try { const r = await fetch(base + 'mogli-logo.jpg'); if (r.ok) Pdf.logo = { jpeg: new Uint8Array(await r.arrayBuffer()), w: 603, h: 189 }; } catch (e) {}
     Pdf.F = m; return m;
   }
   page() { this.cur = { ops: [], imgs: [] }; this.pages.push(this.cur); return this; }
@@ -371,7 +371,7 @@ export function installSheet(P) {
     pdf.color(INK).text('Production', 83.4, Y(745.5), 22, { font: 'heb', align: 'c' }).text('A3', 83.4, Y(761.8), 10.9, { font: 'heb', align: 'c' });
     String(t.notes || '').split('\n').slice(0, 6).forEach((ln, i) => pdf.text(ln, 83.4, Y(775.6 + i * 10.4), 10.9, { font: 'heb', align: 'c' }));
     // לוגו
-    if (Pdf.logo) pdf.image(Pdf.logo.jpeg, Pdf.logo.w, Pdf.logo.h, 1083.35, Y(797.06), 89.86, 27.94);
+    if (Pdf.logo) pdf.image(Pdf.logo.jpeg, Pdf.logo.w, Pdf.logo.h, 1083.35, Y(797.17), 89.86, 28.17);
     // עמוד X מתוך Y
     const fy = Y(832.6); pdf.text('עמוד', 654.8, fy, 8.5, { font: 'heb', align: 'r' }).text(String(t.page), 617.2, fy, 12.5, { align: 'c' }).text('מתוך', 602.9, fy, 8.5, { font: 'heb', align: 'r' }).text(String(t.pages), 567.3, fy, 12.5, { align: 'c' });
   };
