@@ -526,8 +526,9 @@ export function installSheet(P) {
     const sh = this.sheetOf(b); const mf = b.mf; const bb = mf.boundingBox();
     const size = [0, 1, 2].map((i) => bb.max[i] - bb.min[i]);
     const st = this.partStats(b); const mat = MATS[S.mat] || MATS[0];
-    const sorted = [...size].sort((a, c) => c - a); const isPlate = !sh && sorted[2] > 0 && sorted[2] <= 25 && sorted[2] * 8 < sorted[1];
-    const thick = sh ? sh.t : isPlate ? sorted[2] : null;
+    const sorted = [...size].sort((a, c) => c - a); const isPlate = !sh && sorted[2] > 0 && sorted[2] <= 50 && sorted[2] * 3 <= sorted[1];
+    // עובי: בפח — עובי הפח; בכל חלק אחר — המידה הקטנה ביותר (עובי הלוח/החומר)
+    const thick = sh ? sh.t : sorted[2] > 0 ? sorted[2] : null;
     const r0 = (v) => fmt(v, v >= 100 ? 0 : 1);
     const t = {
       project: S.project, assembly: S.assembly, architect: S.architect, color: S.color, notes: S.notes,
