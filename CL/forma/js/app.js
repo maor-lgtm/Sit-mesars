@@ -10,6 +10,7 @@ import { installOps } from './ops.js';
 import { installCons } from './constraints.js';
 import { installViz } from './viz.js';
 import { installScan, SCAN_EXT } from './scan.js';
+import { installSheet } from './sheet.js';
 import { pruneRules } from './solver.js';
 import { VERSION } from './version.js';
 
@@ -38,7 +39,7 @@ const TOOLS = [
   { k: 'skfillet', label: 'Fillet', op: true }, { k: 'offset', label: 'Offset Edge', key: 'o', op: true },
   { sec: 'Model' },
   { k: 'extrude', label: 'Extrude', key: 'e', op: true }, { k: 'revolve', label: 'Revolve', op: true }, { k: 'fillet', label: 'Fillet', key: 'f', op: true }, { k: 'chamfer', label: 'Chamfer', op: true },
-  { k: 'shell', label: 'Shell', op: true },
+  { k: 'shell', label: 'Shell', op: true }, { k: 'sheet', label: 'Sheet Metal', op: true },
   { sec: 'Transform' },
   { k: 'move', label: 'Move', key: 'm', op: true }, { k: 'mirror', label: 'Mirror', op: true }, { k: 'pattern', label: 'Pattern', op: true },
   { k: 'union', label: 'Union', op: true }, { k: 'subtract', label: 'Subtract', op: true }, { k: 'intersect', label: 'Intersect', op: true },
@@ -281,9 +282,9 @@ class App {
   }
   toJSON() {
     const d = this.doc;
-    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, scans: d.scans || [], bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, mesh: packBody(b.mf) })) };
+    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, scans: d.scans || [], bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, sheet: b.sheet, mesh: packBody(b.mf) })) };
   }
-  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, scans: j.scans || [], sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, mf: unpackBody(b.mesh) })) }; }
+  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, scans: j.scans || [], sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, sheet: b.sheet, mf: unpackBody(b.mesh) })) }; }
   scheduleSave() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 900); }
   async saveNow(thumb) {
     clearTimeout(this._sv); if (!this.doc) return;
@@ -452,6 +453,8 @@ class App {
     }
     if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
+    if (only('body')) B('export', 'Drawings', () => this.exportMfg());
+    if (only('curve') && this.sel.every((s) => this.sk(s.skId)?.curves.find((c) => c.id === s.cid)?.t === 'line')) B('sheet', 'Sheet Metal', () => this.startOp('sheet'));
     if (only('curve') || only('region') || (only('face') && this.sel.every((s) => s.planar))) B('offset', 'Offset Edge', () => this.startOp('offset'));
     if (only('curve') && this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel());
     if (only('region')) B('look', 'Look at', () => this.lookAtSel());
@@ -592,6 +595,7 @@ class App {
   }
   exportMenu(anchor) {
     this.menu(anchor, [
+      { icon: 'export', label: 'Drawings: PDF + DXF (cutting)', fn: () => this.exportMfg() },
       { icon: 'export', label: 'Export STEP (CAD)', fn: () => this.exportSTEP() },
       { icon: 'export', label: 'Export STL (3D print)', fn: () => this.exportSTL() },
       { icon: 'export', label: 'Save design file (.forma)', fn: () => this.saveFile(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
@@ -608,6 +612,12 @@ class App {
       try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e && e.name === 'AbortError') return false; }
     }
     this.download(blob, name); return true;
+  }
+  // כמה קבצים בבת אחת: באייפד חלון שיתוף אחד ("שמור בקבצים"), במחשב הורדה של כל קובץ
+  async saveFiles(files) {
+    const touch = navigator.maxTouchPoints > 0;
+    if (touch && navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files }); return true; } catch (e) { if (e && e.name === 'AbortError') return false; } }
+    for (const f of files) this.download(f, f.name); return true;
   }
   download(blob, name) {
     const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
@@ -927,6 +937,7 @@ installOps(App.prototype);
 installCons(App.prototype);
 installViz(App.prototype);
 installScan(App.prototype);
+installSheet(App.prototype);
 export const app = new App();
 window.__app = app;
 app.start().catch((e) => { console.error(e); document.body.append(h('pre', { style: { padding: '20px', color: '#b00' } }, String(e.stack || e))); });

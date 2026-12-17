@@ -30,6 +30,7 @@ export const I = {
   union: S('<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/>'),
   subtract: S('<circle cx="9" cy="12" r="6"/><path d="M15 6a6 6 0 0 1 0 12" stroke-dasharray="2 2"/>'),
   intersect: S('<circle cx="9" cy="12" r="6" opacity=".45"/><circle cx="15" cy="12" r="6" opacity=".45"/><path d="M12 6.8a6 6 0 0 1 0 10.4a6 6 0 0 1 0-10.4z" fill="currentColor" fill-opacity=".35"/>'),
+  sheet: S('<path d="M4 19h11l5-5V5"/><path d="M4 16h9.5l3.5-3.5V5"/><path d="M4 16v3M17 5h3"/>'),
   scan: S('<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M12 7l4.5 2.5v5L12 17l-4.5-2.5v-5z"/><path d="M7.5 9.5L12 12l4.5-2.5M12 12v5"/>'),
   measure: S('<path d="M3 16L16 3l5 5L8 21z"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2"/>'),
   trash: S('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
