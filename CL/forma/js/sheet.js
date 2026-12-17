@@ -302,16 +302,26 @@ export function installSheet(P) {
     const S = this.scene; const bv = S.bodyViews.get(b.id); if (!bv) return null;
     const save = { yaw: S.yaw, pitch: S.pitch, t: S.target.clone(), h: S.viewH }; const vis = [];
     for (const [id, v] of S.bodyViews) { vis.push([v, v.group.visible]); v.group.visible = id === b.id; }
-    const box = new THREE.Box3().setFromObject(bv.mesh);
-    // בוחרים את זווית המבט שבה החלק נראה הכי גדול (שטח ההיטל)
-    let best = -1, by = -Math.PI / 4 - 0.35; const pos = bv.pos; const stp = Math.max(3, Math.floor(pos.length / 3 / 1500) * 3);
-    for (let q = 0; q < 8; q++) {
-      const yaw = (q * Math.PI) / 4 + Math.PI / 8; const cy = Math.cos(yaw), sy = Math.sin(yaw), sp = Math.sin(0.5), cp = Math.cos(0.5);
+    // בוחרים זווית מבט לפי המצלמה האמיתית: החלק גדול וממלא, ובפח — רואים גם את הפרופיל המכופף
+    let best = -1, by = S.yaw; const pos = bv.pos; const stp = Math.max(3, Math.floor(pos.length / 3 / 1500) * 3);
+    const sn = b.sheet && b.sheet.frame && b.sheet.frame.n ? new THREE.Vector3(...b.sheet.frame.n).normalize() : null; const dir = new THREE.Vector3(); const pq = new THREE.Vector3();
+    for (let k = 0; k < 8; k++) {
+      S.yaw = (k * Math.PI) / 4 + Math.PI / 8; S.pitch = 0.5; S.updateCamera(); const iq = S.camera.quaternion.clone().invert();
       let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
-      for (let i = 0; i < pos.length; i += stp) { const x = pos[i], y = pos[i + 1], z = pos[i + 2]; const u = -x * sy + y * cy, v = -(x * cy + y * sy) * sp + z * cp; mnx = Math.min(mnx, u); mxx = Math.max(mxx, u); mny = Math.min(mny, v); mxy = Math.max(mxy, v); }
-      const w2 = mxx - mnx, h2 = mxy - mny; const a = Math.min(w2 / 1.5, h2) * Math.min(w2, h2 * 1.5); if (a > best) { best = a; by = yaw; }
+      for (let i = 0; i < pos.length; i += stp) { pq.set(pos[i], pos[i + 1], pos[i + 2]).applyQuaternion(iq); mnx = Math.min(mnx, pq.x); mxx = Math.max(mxx, pq.x); mny = Math.min(mny, pq.y); mxy = Math.max(mxy, pq.y); }
+      const w2 = mxx - mnx, h2 = mxy - mny; let sc = Math.min(w2 / 1.5, h2) * Math.min(w2, h2 * 1.5);
+      if (sn) { S.camera.getWorldDirection(dir); sc *= 0.3 + Math.abs(dir.dot(sn)); }
+      if (sc > best) { best = sc; by = S.yaw; }
     }
-    S.yaw = by; S.pitch = 0.5; const f = S.fitParams(box, S.yaw, S.pitch); S.target.fromArray(f.c); S.viewH = f.h * 0.9; S.updateCamera();
+    // התאמה הדוקה לפי הקודקודים עצמם, ובהתחשב בחיתוך של התמונה מהמסך (אייפד לאורך / לרוחב)
+    S.yaw = by; S.pitch = 0.5; S.updateCamera();
+    const inv = S.camera.quaternion.clone().invert(); const q = new THREE.Vector3();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = 0;
+    for (let i = 0; i < pos.length; i += 3) { q.set(pos[i], pos[i + 1], pos[i + 2]).applyQuaternion(inv); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); z0 += q.z; }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; z0 /= pos.length / 3;
+    S.target.copy(new THREE.Vector3(cx, cy, z0).applyQuaternion(S.camera.quaternion));
+    const A = W / H, a = S.w / S.h; const need = Math.max(y1 - y0, (x1 - x0) / A, 1) * 1.12;
+    S.viewH = need / Math.min(1, a / A); S.updateCamera();
     const url = S.thumbnail(W, H);
     for (const [v, on] of vis) v.group.visible = on; S.yaw = save.yaw; S.pitch = save.pitch; S.target.copy(save.t); S.viewH = save.h; S.updateCamera(); S.needs = true;
     const img = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.src = url; });
