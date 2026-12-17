@@ -453,6 +453,7 @@ class App {
     }
     if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
+    if (only('body') && this.sel.length === 1) { const sb = this.doc.bodies.find((x) => x.id === this.sel[0].bodyId); if (sb && this.sheetOf(sb)) B('sheet', 'Edit Sheet', () => this.startOp('sheetEdit', { bodyId: sb.id }), 'primary'); }
     if (only('body') || only('face')) B('export', 'Drawings', () => this.exportMfg());
     if (only('body') || only('face')) B('export', 'STEP', () => this.exportPartsSTEP());
     if (only('curve') && this.sel.every((s) => this.sk(s.skId)?.curves.find((c) => c.id === s.cid)?.t === 'line')) B('sheet', 'Sheet Metal', () => this.startOp('sheet'));

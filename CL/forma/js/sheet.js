@@ -233,8 +233,10 @@ export function installSheet(P) {
     const me = this; let t = me._sheetT || 2, r0 = me._sheetR ?? 2, k0 = me._sheetK || 0.44, w = me._sheetW || 100, mode = 'out', auto = me._sheetAuto ?? true;
     // Auto: כיפוף באוויר — פתיחת מטריצה V לפי העובי, רדיוס פנימי ≈ 0.156·V, ו-K לפי DIN 6935 מתוך R/t
     const R = () => (auto ? rAuto(t) : r0); const K = () => (auto ? kAuto(R(), t) : k0);
+    // לחיצה על Sheet Metal בלי בחירה: בוחרים לבד את קווי הפרופיל (השרשרת הפתוחה האחרונה שצוירה)
+    if (!me.sel.some((s) => s.kind === 'curve')) { const auto0 = me.autoProfile(); if (auto0) { me.sel = auto0; me.softSel = true; } }
     const pick = () => {
-      const cs = me.sel.filter((s) => s.kind === 'curve'); if (!cs.length) return { err: 'Select the lines of the profile (e.g. an L for an angle)' };
+      const cs = me.sel.filter((s) => s.kind === 'curve'); if (!cs.length) return { err: 'Draw the profile lines first (e.g. an L for an angle)' };
       const skId = cs[0].skId; if (cs.some((s) => s.skId !== skId)) return { err: 'All lines must be in one sketch' };
       const sk = me.sk(skId); const curves = cs.map((s) => sk.curves.find((c) => c.id === s.cid)).filter(Boolean);
       if (curves.some((c) => c.t !== 'line')) return { err: 'Use straight lines only' };
@@ -269,6 +271,59 @@ export function installSheet(P) {
       after: () => { const p = pick(); if (!p.err) p.sk.hidden = true; },
     };
     return op;
+  };
+
+  // השרשרת הפתוחה של קווים ישרים שנוצרה אחרונה בסקיצה גלויה
+  P.autoProfile = function () {
+    const sks = this.doc.sketches.filter((sk) => !sk.hidden);
+    for (let si = sks.length - 1; si >= 0; si--) {
+      const sk = sks[si]; const lines = sk.curves.filter((c) => c.t === 'line'); if (!lines.length) continue;
+      const key = (p) => `${Math.round(p[0] * 1000)},${Math.round(p[1] * 1000)}`; const par = new Map();
+      const f = (x) => { while (par.get(x) !== x) { par.set(x, par.get(par.get(x))); x = par.get(x); } return x; };
+      for (const c of lines) for (const p of [c.a, c.b]) if (!par.has(key(p))) par.set(key(p), key(p));
+      for (const c of lines) par.set(f(key(c.a)), f(key(c.b)));
+      const comps = new Map(); lines.forEach((c, i) => { const r = f(key(c.a)); if (!comps.has(r)) comps.set(r, { cs: [], last: -1 }); const g = comps.get(r); g.cs.push(c); g.last = Math.max(g.last, sk.curves.indexOf(c)); });
+      const ok = [...comps.values()].filter((g) => { const ch = chainOf(g.cs, 1e-3); return ch && !ch.err && ch.pts.length >= 2; }).sort((a, b) => b.last - a.last);
+      if (ok.length) return ok[0].cs.map((c) => ({ kind: 'curve', skId: sk.id, cid: c.id }));
+    }
+    return null;
+  };
+
+  // ======================= עריכת חלק פח קיים: עובי, רדיוס, K, אורך ואורכי הכנפיים =======================
+  P.op_sheetEdit = function (opts) {
+    const me = this; const b0 = me.doc.bodies.find((b) => b.id === opts.bodyId); const sh = b0 && me.sheetOf(b0);
+    if (!sh) { me.toast('This part was changed after it was bent — it can not be edited as sheet metal'); return null; }
+    // אם החלק הוזז אחרי שנוצר — שומרים על ההזזה
+    const base = extrudeCS(csOf([[sh.prof.poly]]), sh.frame, 0, sh.w).boundingBox(); const cur = b0.mf.boundingBox();
+    const shift = [0, 1, 2].map((i) => cur.min[i] - base.min[i]);
+    if ([0, 1, 2].some((i) => Math.abs((cur.max[i] - cur.min[i]) - (base.max[i] - base.min[i])) > 0.01)) { me.toast('This part was rotated or changed — it can not be edited as sheet metal'); return null; }
+    let t = sh.t, r0 = sh.r, k0 = sh.k, w = sh.w, auto = !!sh.auto;
+    const L = sh.prof.L.slice(); const d = sh.prof.d.map((x) => x.slice());
+    const R = () => (auto ? rAuto(t) : r0); const K = () => (auto ? kAuto(R(), t) : k0);
+    // הכיפוף הראשון נשאר במקום: כנף 1 מתקצרת מהקצה החופשי שלה, השאר מהצד השני
+    const pts = () => {
+      if (L.length === 1) return [sh.pts[0].slice(), D2.add(sh.pts[0], D2.mul(d[0], L[0]))];
+      const P2 = [D2.sub(sh.pts[1], D2.mul(d[0], L[0])), sh.pts[1].slice()]; for (let i = 1; i < L.length; i++) P2.push(D2.add(P2[i], D2.mul(d[i], L[i]))); return P2;
+    };
+    const flanges = L.map((_, i) => ({ label: L.length === 1 ? 'Width' : `Flange ${i + 1}`, unit: 'mm', get: () => +L[i].toFixed(3), set: (v) => { if (v > 0) L[i] = v; } }));
+    const build = () => { const P2 = pts(); const prof = sheetProfile(P2, sh.side, t, R(), K()); let mf = extrudeCS(csOf([[prof.poly]]), sh.frame, 0, w); if (shift.some((x) => Math.abs(x) > 1e-6)) mf = mf.translate(shift); return { P2, prof, mf }; };
+    return {
+      title: 'Edit Sheet Metal', icon: 'sheet', pickKinds: [], isZero: () => false,
+      fields: [
+        { label: 'Length', unit: 'mm', get: () => +Math.abs(w).toFixed(3), set: (v) => { if (v > 0) w = Math.sign(w || 1) * v; } },
+        ...flanges,
+        { label: 'Thickness', unit: 'mm', get: () => t, set: (v) => { if (v > 0) t = v; } },
+        { label: 'Inner radius', unit: 'mm', get: () => +R().toFixed(3), set: (v) => { if (v >= 0) { r0 = v; if (auto) { k0 = +K().toFixed(3); auto = false; } } } },
+        { label: 'K-factor', unit: '', get: () => +K().toFixed(3), set: (v) => { if (v > 0 && v <= 0.5) { k0 = v; if (auto) { r0 = R(); auto = false; } } } },
+      ],
+      chips: [{ label: 'Radius & K', options: [['auto', 'Auto'], ['manual', 'Manual']], get: () => (auto ? 'auto' : 'manual'), set: (v) => { if (v === 'manual' && auto) { r0 = R(); k0 = +K().toFixed(3); } auto = v === 'auto'; } }],
+      gizmo: () => { const P2 = pts(); const m = D2.mul(D2.add(P2[0], P2[1]), 0.5); const o = toWorld(sh.frame, m[0], m[1]); const n = sh.frame.n; const sg = Math.sign(w || 1); return { kind: 'arrow', origin: [o[0] + shift[0], o[1] + shift[1], o[2] + shift[2]], dir: [n[0] * sg, n[1] * sg, n[2] * sg], value: () => Math.abs(w), set: (v) => { if (v > 0.01) w = sg * v; } }; },
+      compute: () => {
+        const g = build(); const bodies = me.cloneBodies(); const i = bodies.findIndex((b) => b.id === b0.id); if (i < 0) return null;
+        bodies[i] = { ...bodies[i], mf: g.mf, sheet: { frame: sh.frame, pts: g.P2, side: sh.side, t, r: R(), k: K(), auto, w, vol: g.prof.area * Math.abs(w) } };
+        return { bodies, ghosts: [{ mf: g.mf, kind: 'add' }] };
+      },
+    };
   };
 
   // ======================= תוכניות ייצור =======================
