@@ -16,6 +16,9 @@ function lineX(p1, d1, p2, d2) { const c = D2.cross(d1, d2); if (Math.abs(c) < 1
 
 // ---------- גאומטריית הפח ----------
 // pts: נקודות הקו המצויר (שרשרת פתוחה), side: +1 החומר משמאל לקו, t עובי, r רדיוס פנימי, k מקדם K
+// K-factor לפי DIN 6935: k = 0.65 + 0.5·log10(R/t) (יחסית לחצי העובי) → K = k/2, בין 0.25 ל-0.5
+export function rAuto(t) { const V = t <= 3 ? 8 * t : t <= 10 ? 10 * t : 12 * t; return Math.round(V * 0.156 * 10) / 10; }
+export function kAuto(r, t) { if (!(t > 0)) return 0.44; const q = Math.max(r / t, 0.05); return Math.min(0.5, Math.max(0.25, (0.65 + 0.5 * Math.log10(q)) / 2)); }
 export function sheetProfile(pts, side, t, r, k) {
   const n = pts.length - 1; if (n < 1) throw new Error('Select an open chain of lines');
   const d = [], nl = [], L = [];
@@ -227,7 +230,9 @@ const scaleTxt = (s) => (s >= 1 ? `${s}:1` : `1:${Math.round(1 / s)}`);
 export function installSheet(P) {
   // ======================= פעולה: פח מכופף =======================
   P.op_sheet = function () {
-    const me = this; let t = me._sheetT || 2, r = me._sheetR ?? 2, k = me._sheetK || 0.44, w = me._sheetW || 100, mode = 'out';
+    const me = this; let t = me._sheetT || 2, r0 = me._sheetR ?? 2, k0 = me._sheetK || 0.44, w = me._sheetW || 100, mode = 'out', auto = me._sheetAuto ?? true;
+    // Auto: כיפוף באוויר — פתיחת מטריצה V לפי העובי, רדיוס פנימי ≈ 0.156·V, ו-K לפי DIN 6935 מתוך R/t
+    const R = () => (auto ? rAuto(t) : r0); const K = () => (auto ? kAuto(R(), t) : k0);
     const pick = () => {
       const cs = me.sel.filter((s) => s.kind === 'curve'); if (!cs.length) return { err: 'Select the lines of the profile (e.g. an L for an angle)' };
       const skId = cs[0].skId; if (cs.some((s) => s.skId !== skId)) return { err: 'All lines must be in one sketch' };
@@ -240,25 +245,25 @@ export function installSheet(P) {
       const p = pick(); if (p.err) throw new Error(p.err);
       let sum = 0; for (let i = 0; i < p.pts.length - 2; i++) sum += Math.sign(D2.cross(D2.sub(p.pts[i + 1], p.pts[i]), D2.sub(p.pts[i + 2], p.pts[i + 1])));
       let side = sum >= 0 ? 1 : -1; if (mode === 'in') side = -side;
-      return { ...p, side, prof: sheetProfile(p.pts, side, t, r, k) };
+      return { ...p, side, prof: sheetProfile(p.pts, side, t, R(), K()) };
     };
     const op = {
       title: 'Sheet Metal', icon: 'sheet', pickKinds: ['curve'], isZero: () => false,
       need: () => { const p = pick(); return p.err || ''; },
       fields: [
         { label: 'Thickness', unit: 'mm', get: () => t, set: (v) => { if (v > 0) t = me._sheetT = v; } },
-        { label: 'Inner radius', unit: 'mm', get: () => r, set: (v) => { if (v >= 0) r = me._sheetR = v; } },
+        { label: 'Inner radius', unit: 'mm', get: () => +R().toFixed(3), set: (v) => { if (v >= 0) { r0 = me._sheetR = v; if (auto) { k0 = me._sheetK = +K().toFixed(3); auto = me._sheetAuto = false; } } } },
         { label: 'Length', unit: 'mm', get: () => w, set: (v) => { if (Math.abs(v) > 0) w = me._sheetW = v; } },
-        { label: 'K-factor', unit: '', get: () => k, set: (v) => { if (v > 0 && v <= 0.5) k = me._sheetK = v; } },
+        { label: 'K-factor', unit: '', get: () => +K().toFixed(3), set: (v) => { if (v > 0 && v <= 0.5) { k0 = me._sheetK = v; if (auto) { r0 = me._sheetR = R(); auto = me._sheetAuto = false; } } } },
       ],
-      chips: [{ label: 'Lines are', options: [['out', 'Outside'], ['in', 'Inside']], get: () => mode, set: (v) => { mode = v; } }],
+      chips: [{ label: 'Lines are', options: [['out', 'Outside'], ['in', 'Inside']], get: () => mode, set: (v) => { mode = v; } }, { label: 'Radius & K', options: [['auto', 'Auto'], ['manual', 'Manual']], get: () => (auto ? 'auto' : 'manual'), set: (v) => { if (v === 'manual' && auto) { r0 = me._sheetR = R(); k0 = me._sheetK = +K().toFixed(3); } auto = me._sheetAuto = v === 'auto'; } }],
       gizmo: () => { let g; try { g = geom(); } catch (e) { return null; } const m = D2.mul(D2.add(g.pts[0], g.pts[1]), 0.5); return { kind: 'arrow', origin: toWorld(g.sk.frame, m[0], m[1]), dir: g.sk.frame.n, value: () => w, set: (v) => { if (Math.abs(v) > 0.01) w = me._sheetW = v; } }; },
       compute: () => {
         if (pick().err) return null;
         const g = geom(); const cs = csOf([[g.prof.poly]]);
         const tool = extrudeCS(cs, g.sk.frame, 0, w);
         const bodies = me.cloneBodies(); const id = me.newId('b');
-        bodies.push({ id, name: 'Bent part ' + (bodies.filter((b) => b.sheet).length + 1), mf: tool, sheet: { frame: g.sk.frame, pts: g.pts, side: g.side, t, r, k, w, vol: g.prof.area * Math.abs(w) } });
+        bodies.push({ id, name: 'Bent part ' + (bodies.filter((b) => b.sheet).length + 1), mf: tool, sheet: { frame: g.sk.frame, pts: g.pts, side: g.side, t, r: R(), k: K(), auto, w, vol: g.prof.area * Math.abs(w) } });
         return { bodies, ghosts: [{ mf: tool, kind: 'add' }] };
       },
       after: () => { const p = pick(); if (!p.err) p.sk.hidden = true; },
@@ -423,7 +428,7 @@ export function installSheet(P) {
         pdf.color(INK).text(`${fmt(180 - deg(pr.bends[i].th), 1)}°`, q[0], q[1], 11, { align: 'c', mid: true });
       }
       const outside = pr.bends.reduce((s, b2) => s + b2.sg, 0) * sh.side >= 0;
-      pdf.color(INK).text(`t = ${fmt(sh.t, 2)}   R${fmt(sh.r, 2)} (inside)   K = ${fmt(sh.k, 2)}   ${outside ? 'outside' : 'inside'} dimensions`, 360, 505, 10, { align: 'c' });
+      pdf.color(INK).text(`t = ${fmt(sh.t, 2)}   R${fmt(sh.r, 2)} (inside)   K = ${fmt(sh.k, 3)}${sh.auto ? ' (DIN 6935)' : ''}   ${outside ? 'outside' : 'inside'} dimensions`, 360, 505, 10, { align: 'c' });
       // ---- פריסה שטוחה ----
       const L = pr.flatL, flatW = Math.abs(sh.w); const rot = flatW > L;
       const fw = rot ? flatW : L, fh = rot ? L : flatW;
