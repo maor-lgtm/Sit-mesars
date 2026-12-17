@@ -106,57 +106,102 @@ function dxfDoc(ents) {
   return o.join('\r\n') + '\r\n';
 }
 
-// ---------- PDF (וקטורי, A4 לרוחב) ----------
+// ---------- PDF (וקטורי, A3 לרוחב כמו דף השרטוט של מוגלי) ----------
+// גופנים מוטמעים: goth (דמוי Century Gothic) לערכים ומידות, heb (דמוי Arial, כולל עברית) לכותרות בעברית
+const isHeb = (c) => c >= 0x590 && c <= 0x5ff;
+// סידור ויזואלי פשוט (bidi) לשורה אחת: מחזיר רצף תווים בסדר שבו הם מצוירים משמאל לימין
+function visual(s) {
+  s = String(s); const cs = [...s];
+  if (!cs.some((ch) => isHeb(ch.codePointAt(0)))) return s;
+  const cls = cs.map((ch, i) => { const c = ch.codePointAt(0); if (isHeb(c)) return 'R'; if (/[A-Za-z0-9\u00b0\u00b2\u00b3]/.test(ch)) return 'L'; if (/[±+\-]/.test(ch) && /[0-9]/.test(cs[i + 1] || '')) return 'L'; return 'N'; });
+  // ניטרלי בין שני L (כמו נקודה עשרונית, x, /) נשאר L
+  for (let i = 0; i < cls.length; i++) if (cls[i] === 'N') { let a = i - 1; while (a >= 0 && cls[a] === 'N') a--; let b = i + 1; while (b < cls.length && cls[b] === 'N') b++; cls[i] = a >= 0 && b < cls.length && cls[a] === 'L' && cls[b] === 'L' ? 'L' : 'R'; }
+  const runs = []; for (let i = 0; i < cs.length; i++) { const l = runs[runs.length - 1]; if (l && l.t === cls[i]) l.s.push(cs[i]); else runs.push({ t: cls[i], s: [cs[i]] }); }
+  const mir = { '(': ')', ')': '(', '[': ']', ']': '[', '<': '>', '>': '<' };
+  return runs.reverse().map((r) => (r.t === 'R' ? r.s.reverse().map((ch) => mir[ch] || ch) : r.s).join('')).join('');
+}
 class Pdf {
-  constructor() { this.pages = []; this.images = []; }
+  constructor(size = [1190.55, 841.89]) { this.pages = []; this.images = []; this.W = size[0]; this.H = size[1]; }
+  static async loadFonts(base = './fonts/') {
+    if (Pdf.F) return Pdf.F;
+    const m = await (await fetch(base + 'metrics.json')).json();
+    for (const k of Object.keys(m)) m[k].bytes = new Uint8Array(await (await fetch(base + m[k].file)).arrayBuffer());
+    try { const r = await fetch(base + 'mogli-logo.jpg'); if (r.ok) Pdf.logo = { jpeg: new Uint8Array(await r.arrayBuffer()), w: 476, h: 148 }; } catch (e) {}
+    Pdf.F = m; return m;
+  }
   page() { this.cur = { ops: [], imgs: [] }; this.pages.push(this.cur); return this; }
   o(s) { this.cur.ops.push(s); return this; }
   n(x) { return (+x).toFixed(2); }
   lw(w) { return this.o(`${this.n(w)} w`); }
   color(c) { return this.o(`${c.map((x) => (x / 255).toFixed(3)).join(' ')} RG ${c.map((x) => (x / 255).toFixed(3)).join(' ')} rg`); }
+  fill(c) { return this.o(`${c.map((x) => (x / 255).toFixed(3)).join(' ')} rg`); }
   dash(on) { return this.o(on ? `[${on.join(' ')}] 0 d` : '[] 0 d'); }
   line(a, b) { return this.o(`${this.n(a[0])} ${this.n(a[1])} m ${this.n(b[0])} ${this.n(b[1])} l S`); }
   poly(P, close, fill) { if (!P.length) return this; let s = `${this.n(P[0][0])} ${this.n(P[0][1])} m`; for (let i = 1; i < P.length; i++) s += ` ${this.n(P[i][0])} ${this.n(P[i][1])} l`; return this.o(s + (fill ? ' h f' : close ? ' h S' : ' S')); }
   rect(x, y, w, h, fill) { return this.o(`${this.n(x)} ${this.n(y)} ${this.n(w)} ${this.n(h)} re ${fill ? 'f' : 'S'}`); }
+  // מפרק מחרוזת (בסדר ויזואלי) לקטעים לפי גופן — תו שאין בגופן המבוקש עובר לגופן השני
+  static segs(s, font) {
+    const F = Pdf.F; const out = []; const other = font === 'heb' ? 'goth' : 'heb';
+    for (const ch of visual(s)) {
+      const c = ch.codePointAt(0); let f = font; let g = F[f].cmap[c];
+      if (g === undefined) { f = other; g = F[f].cmap[c]; } if (g === undefined) { f = font; g = F[f].cmap[63] || 0; }
+      const l = out[out.length - 1]; if (l && l.f === f) l.g.push(g); else out.push({ f, g: [g] });
+    }
+    return out;
+  }
+  static tw(s, size, font = 'goth') { let w = 0; for (const sg of Pdf.segs(s, font)) for (const g of sg.g) w += Pdf.F[sg.f].w[g] || 0; return (w * size) / 1000; }
   text(s, x, y, size = 8, opts = {}) {
-    const a = ((opts.rot || 0) * Math.PI) / 180; const w = Pdf.tw(s, size, opts.bold);
+    s = String(s ?? ''); if (!s) return this; const font = opts.font || 'goth';
+    const a = ((opts.rot || 0) * Math.PI) / 180; const w = Pdf.tw(s, size, font);
     const ax = opts.align === 'c' ? -w / 2 : opts.align === 'r' ? -w : 0; const ay = opts.mid ? -size * 0.35 : 0;
     const c = Math.cos(a), sn = Math.sin(a); const X = x + ax * c - ay * sn, Y = y + ax * sn + ay * c;
-    const esc = String(s).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-    return this.o(`BT /${opts.bold ? 'F2' : 'F1'} ${size} Tf ${c.toFixed(4)} ${sn.toFixed(4)} ${(-sn).toFixed(4)} ${c.toFixed(4)} ${this.n(X)} ${this.n(Y)} Tm (${esc}) Tj ET`);
+    let body = ''; for (const sg of Pdf.segs(s, font)) body += `/${sg.f === 'heb' ? 'FH' : 'FG'} ${size} Tf <${sg.g.map((g) => g.toString(16).padStart(4, '0')).join('')}> Tj `;
+    const bold = opts.bold ? `2 Tr ${(size * 0.035).toFixed(3)} w ` : '';
+    return this.o(`q BT ${bold}${c.toFixed(4)} ${sn.toFixed(4)} ${(-sn).toFixed(4)} ${c.toFixed(4)} ${this.n(X)} ${this.n(Y)} Tm ${body}ET Q`);
   }
-  static tw(s, size, bold) { return String(s).length * size * (bold ? 0.56 : 0.52); }
   image(jpeg, w, h, x, y, dw, dh) { const id = 'Im' + (this.images.length + 1); this.images.push({ id, jpeg, w, h }); this.cur.imgs.push(id); return this.o(`q ${this.n(dw)} 0 0 ${this.n(dh)} ${this.n(x)} ${this.n(y)} cm /${id} Do Q`); }
   // חץ מידה: קו עם ראשי חצים ומלל במרכז
   dim(a, b, off, label, opts = {}) {
     const d = D2.norm(D2.sub(b, a)); const nrm = D2.left(d); const o = D2.mul(nrm, off);
     const A = D2.add(a, o), B = D2.add(b, o); const ex = D2.mul(nrm, Math.sign(off) * 3);
-    this.lw(0.35).color([40, 44, 52]);
-    this.line(D2.add(a, D2.mul(nrm, Math.sign(off) * 1.5)), D2.add(A, ex)); this.line(D2.add(b, D2.mul(nrm, Math.sign(off) * 1.5)), D2.add(B, ex));
+    this.lw(0.4).color([0, 0, 0]);
+    this.line(D2.add(a, D2.mul(nrm, Math.sign(off) * 2)), D2.add(A, ex)); this.line(D2.add(b, D2.mul(nrm, Math.sign(off) * 2)), D2.add(B, ex));
     this.line(A, B);
-    const ah = (P, dir) => { const q = D2.add(P, D2.mul(dir, 5)); this.poly([P, D2.add(q, D2.mul(nrm, 1.5)), D2.sub(q, D2.mul(nrm, 1.5))], true, true); };
+    const ah = (P, dir) => { const q = D2.add(P, D2.mul(dir, 7)); this.poly([P, D2.add(q, D2.mul(nrm, 1.6)), D2.sub(q, D2.mul(nrm, 1.6))], true, true); };
     ah(A, d); ah(B, D2.mul(d, -1));
     let rot = deg(Math.atan2(d[1], d[0])); if (rot > 90.01 || rot < -89.99) rot += 180;
     // המלל תמיד בצד החיצוני של קו המידה, לא חוצה אותו
-    const sz = opts.size || 8; const ra = (rot * Math.PI) / 180; const up = [-Math.sin(ra), Math.cos(ra)]; const outw = D2.mul(nrm, Math.sign(off) || 1);
-    const mid = D2.mul(D2.add(A, B), 0.5); const tp = D2.add(mid, D2.mul(outw, D2.dot(up, outw) > 0 ? 2.2 : 2.2 + sz * 0.72));
+    const sz = opts.size || 11; const ra = (rot * Math.PI) / 180; const up = [-Math.sin(ra), Math.cos(ra)]; const outw = D2.mul(nrm, Math.sign(off) || 1);
+    const mid = D2.mul(D2.add(A, B), 0.5); const tp = D2.add(mid, D2.mul(outw, D2.dot(up, outw) > 0 ? 2.5 : 2.5 + sz * 0.74));
     this.text(label, tp[0], tp[1], sz, { align: 'c', rot });
     return this;
   }
   bytes() {
     const enc = (s) => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); u[i] = c < 256 ? c : 63; } return u; };
     const parts = []; const offs = []; let pos = 0; const push = (u) => { parts.push(u); pos += u.length; };
-    const objs = []; // [מחרוזת, תמונה אופציונלית]
-    const np = this.pages.length; const fontF1 = 3, fontF2 = 4; const imgBase = 5; const pageBase = imgBase + this.images.length;
+    const objs = []; const F = Pdf.F;
+    // גופן Type0/CIDFontType2 עם Identity-H: מזהה התו = מספר הגליף
+    let nx = 3; const fontRef = {};
+    for (const [key, tag] of [['heb', 'FH'], ['goth', 'FG']]) {
+      const m = F[key]; const base = nx; nx += 5; fontRef[tag] = base;
+      const inv = {}; for (const [u, g] of Object.entries(m.cmap)) if (inv[g] === undefined) inv[g] = +u;
+      const bf = Object.entries(inv).map(([g, u]) => `<${(+g).toString(16).padStart(4, '0')}> <${u.toString(16).padStart(4, '0')}>`);
+      let cm = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def /CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange\n';
+      for (let i = 0; i < bf.length; i += 100) { const ch = bf.slice(i, i + 100); cm += `${ch.length} beginbfchar\n${ch.join('\n')}\nendbfchar\n`; }
+      cm += 'endcmap CMapName currentdict /CMap defineresource pop end end';
+      objs[base] = `<< /Type /Font /Subtype /Type0 /BaseFont /${m.name} /Encoding /Identity-H /DescendantFonts [${base + 1} 0 R] /ToUnicode ${base + 4} 0 R >>`;
+      objs[base + 1] = `<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${m.name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${base + 2} 0 R /CIDToGIDMap /Identity /DW 500 /W [0 [${m.w.join(' ')}]] >>`;
+      objs[base + 2] = `<< /Type /FontDescriptor /FontName /${m.name} /Flags 32 /FontBBox [${m.bbox.join(' ')}] /ItalicAngle 0 /Ascent ${m.asc} /Descent ${m.dsc} /CapHeight ${m.cap} /StemV 80 /FontFile2 ${base + 3} 0 R >>`;
+      objs[base + 3] = { dict: `/Length1 ${m.bytes.length}`, stream: m.bytes };
+      objs[base + 4] = { stream: enc(cm) };
+    }
+    const imgBase = nx; const pageBase = imgBase + this.images.length; const np = this.pages.length;
     objs[1] = `<< /Type /Catalog /Pages 2 0 R >>`;
     objs[2] = `<< /Type /Pages /Kids [${this.pages.map((_, i) => `${pageBase + i * 2} 0 R`).join(' ')}] /Count ${np} >>`;
-    objs[3] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`;
-    objs[4] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`;
     const xo = this.images.map((im, i) => `/${im.id} ${imgBase + i} 0 R`).join(' ');
     this.pages.forEach((pg, i) => {
-      const content = pg.ops.join('\n');
-      objs[pageBase + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${fontF1} 0 R /F2 ${fontF2} 0 R >> /XObject << ${xo} >> >> /Contents ${pageBase + i * 2 + 1} 0 R >>`;
-      objs[pageBase + i * 2 + 1] = { stream: enc(content) };
+      objs[pageBase + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.n(this.W)} ${this.n(this.H)}] /Resources << /Font << /FH ${fontRef.FH} 0 R /FG ${fontRef.FG} 0 R >> /XObject << ${xo} >> >> /Contents ${pageBase + i * 2 + 1} 0 R >>`;
+      objs[pageBase + i * 2 + 1] = { stream: enc(pg.ops.join('\n')) };
     });
     this.images.forEach((im, i) => { objs[imgBase + i] = { dict: `/Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, stream: im.jpeg }; });
     push(enc('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'));
@@ -235,6 +280,8 @@ export function installSheet(P) {
         E.push({ t: 'line', layer: 'BEND', a: [ln.x, 0], b: [ln.x, W] });
         E.push({ t: 'text', layer: 'NOTES', p: [ln.x - 1.5, W * 0.1], h: Math.min(4, W / 25), rot: 90, s: `${ln.b.up ? 'UP' : 'DOWN'} ${fmt(deg(ln.b.th), 1)}° R${fmt(sh.r, 2)}` });
       }
+      const tag = b.part && /^[\x20-\x7e]+$/.test(b.part.name) ? b.part.name : null;
+      if (tag) E.push({ t: 'text', layer: 'NOTES', p: [Math.min(5, L * 0.05), Math.min(5, W * 0.1)], h: Math.max(2, Math.min(8, W / 12)), rot: 0, s: tag });
       return { text: dxfDoc(E), kind: 'flat', L, W };
     }
     const bv = this.scene.bodyViews.get(b.id); if (!bv) return null;
@@ -244,6 +291,8 @@ export function installSheet(P) {
     if (!best) return null;
     let mn = [Infinity, Infinity]; for (const l of best.loops) for (const p of l) { mn = [Math.min(mn[0], p[0]), Math.min(mn[1], p[1])]; }
     for (const l of best.loops) for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; E.push({ t: 'line', layer: 'CUT', a: D2.sub(p, mn), b: D2.sub(q, mn) }); }
+    const tag = b.part && /^[\x20-\x7e]+$/.test(b.part.name) ? b.part.name : null;
+    if (tag) E.push({ t: 'text', layer: 'NOTES', p: [5, 5], h: 5, rot: 0, s: tag });
     return { text: dxfDoc(E), kind: 'face' };
   };
 
@@ -270,93 +319,190 @@ export function installSheet(P) {
     return { jpeg: u, w: W, h: H };
   };
 
-  // דף שרטוט לגוף אחד
-  P.drawPage = async function (pdf, b, idx, total) {
+  // ---------- נתונים לטבלת הכותרת ----------
+  P.partStats = function (b) {
+    const m = b.mf.getMesh(); const np = m.numProp, vp = m.vertProperties, tv = m.triVerts; let A = 0, V = 0;
+    for (let i = 0; i < tv.length; i += 3) {
+      const a = tv[i] * np, c = tv[i + 1] * np, d = tv[i + 2] * np;
+      const ux = vp[c] - vp[a], uy = vp[c + 1] - vp[a + 1], uz = vp[c + 2] - vp[a + 2], wx = vp[d] - vp[a], wy = vp[d + 1] - vp[a + 1], wz = vp[d + 2] - vp[a + 2];
+      const cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx; A += Math.hypot(cx, cy, cz) / 2;
+      V += (vp[a] * (vp[c + 1] * vp[d + 2] - vp[c + 2] * vp[d + 1]) - vp[a + 1] * (vp[c] * vp[d + 2] - vp[c + 2] * vp[d]) + vp[a + 2] * (vp[c] * vp[d + 1] - vp[c + 1] * vp[d])) / 6;
+    }
+    return { area: A, vol: Math.abs(V) };
+  };
+  const MATS = [['Aluminium 5052', '5052-O', 2.68], ['Aluminium 6061', 'Alloy 6061', 2.7], ['Aluminium 1050', 'AL 1050', 2.71], ['Steel', 'ST-37', 7.85], ['Galvanized steel', 'Galvanized', 7.85], ['Stainless 304', 'SS 304', 7.93], ['Stainless 316', 'SS 316', 8.0], ['Corten', 'Corten', 7.85]];
+  const DEF_NOTES = 'כל המידות במ"מ\nטולרנס ±0.1 מ"מ\nאבי 0528343798\nמשרד 099564079\none.eng@one1.biz';
+  P.mfgSettings = function () {
+    let g = {}; try { g = JSON.parse(localStorage.getItem('forma-mfg') || '{}'); } catch (e) {}
+    const d = this.doc.mfg || {};
+    return { project: d.project ?? this.doc.name ?? '', assembly: d.assembly ?? '', architect: d.architect ?? g.architect ?? '', color: d.color ?? '', mat: d.mat ?? g.mat ?? 0, notes: g.notes ?? DEF_NOTES, prefix: d.prefix ?? g.prefix ?? 'P' };
+  };
+  // שם גנרי לכל חלק שעוד אין לו: P-01, P-02 ...
+  P.ensurePartNames = function (list, prefix) {
+    const used = new Set(this.doc.bodies.map((b) => b.part && b.part.name).filter(Boolean)); let n = 1;
+    for (const b of list) {
+      if (!b.part) b.part = { qty: 1 };
+      if (!b.part.name) { let nm; do { nm = `${prefix || 'P'}-${String(n++).padStart(2, '0')}`; } while (used.has(nm)); b.part.name = nm; used.add(nm); }
+      if (!(b.part.qty >= 1)) b.part.qty = 1;
+    }
+  };
+
+  // ---------- טבלת הכותרת — אחד לאחד כמו דף ה-Production של מוגלי (A3) ----------
+  P.titleBlock = function (pdf, t) {
+    const H = pdf.H; const Y = (top) => H - top; // מידות נמדדו מלמעלה
+    const x0 = 163.5, cw = 223.75, gap = 3, rh = 19.6, pitch = 22.6, firstTop = 815.6 - rh - 3 * pitch;
+    const GREY = [216, 216, 216], INK = [0, 0, 0];
+    const colX = (i) => x0 + i * (cw + gap);
+    // שורה 1: עמודות 0-2 מאוחדות
+    for (let r = 0; r < 4; r++) {
+      const top = firstTop + r * pitch; pdf.fill(GREY);
+      if (r === 0) { pdf.rect(colX(0), Y(top + rh), cw * 3 + gap * 2, rh, true); pdf.rect(colX(3), Y(top + rh), cw, rh, true); }
+      else for (let c = 0; c < 4; c++) pdf.rect(colX(c), Y(top + rh), cw, rh, true);
+    }
+    const base = (r) => Y(firstTop + r * pitch + 14.6);
+    const L = (r, c, s) => pdf.color(INK).text(s, colX(c) + cw - 3.5, base(r), 13, { font: 'heb', align: 'r' });
+    const V = (r, c, s) => pdf.color(INK).text(s, colX(c) + 4.5, base(r), 12.5, { font: 'goth' });
+    // ימין לשמאל, כמו במקור
+    L(0, 3, 'שם פרוייקט'); V(0, 3, t.project); L(0, 2, 'קיים בהרכבה'); V(0, 0, t.assembly);
+    L(1, 3, 'תאריך'); V(1, 3, t.date); L(1, 2, 'חומר'); V(1, 2, t.material); L(1, 1, 'שטח כללי'); V(1, 1, t.area); L(1, 0, 'פריסה/אורך'); V(1, 0, t.size);
+    L(2, 3, 'שם חלק'); V(2, 3, t.name); L(2, 2, 'תיאור'); V(2, 2, t.desc); L(2, 1, 'גוון'); V(2, 1, t.color); L(2, 0, 'משקל ק"ג'); V(2, 0, t.weight);
+    L(3, 3, 'אדריכל'); V(3, 3, t.architect); L(3, 2, 'עובי'); V(3, 2, t.thick); L(3, 1, 'תהליך ייצור'); V(3, 1, t.process); L(3, 0, 'כמות'); V(3, 0, t.qty);
+    // צד שמאל: Production / A3 / הערות
+    pdf.color(INK).text('Production', 83.4, Y(745.5), 22, { font: 'heb', align: 'c' }).text('A3', 83.4, Y(761.8), 10.9, { font: 'heb', align: 'c' });
+    String(t.notes || '').split('\n').slice(0, 6).forEach((ln, i) => pdf.text(ln, 83.4, Y(775.6 + i * 10.4), 10.9, { font: 'heb', align: 'c' }));
+    // לוגו
+    if (Pdf.logo) pdf.image(Pdf.logo.jpeg, Pdf.logo.w, Pdf.logo.h, 1083.35, Y(797.06), 89.86, 27.94);
+    // עמוד X מתוך Y
+    const fy = Y(832.6); pdf.text('עמוד', 654.8, fy, 8.5, { font: 'heb', align: 'r' }).text(String(t.page), 617.2, fy, 12.5, { align: 'c' }).text('מתוך', 602.9, fy, 8.5, { font: 'heb', align: 'r' }).text(String(t.pages), 567.3, fy, 12.5, { align: 'c' });
+  };
+
+  // דף שרטוט לגוף אחד (A3 לרוחב)
+  P.drawPage = async function (pdf, b, idx, total, S) {
     pdf.page();
     const sh = this.sheetOf(b); const mf = b.mf; const bb = mf.boundingBox();
     const size = [0, 1, 2].map((i) => bb.max[i] - bb.min[i]);
-    // מסגרת + טבלת כותרת
-    pdf.lw(1).color([30, 32, 38]).rect(14, 14, 814, 567);
-    const tx = 548, ty = 14, tw = 280, th = 74; pdf.lw(0.8).rect(tx, ty, tw, th);
-    pdf.lw(0.4).line([tx, ty + 44], [tx + tw, ty + 44]).line([tx, ty + 22], [tx + tw, ty + 22]).line([tx + 140, ty], [tx + 140, ty + 44]);
-    pdf.text(b.name || 'Part', tx + 8, ty + 54, 14, { bold: true });
-    pdf.text('Project: ' + (this.doc.name || ''), tx + 8, ty + 29, 8);
-    pdf.text('Date: ' + new Date().toLocaleDateString('en-GB'), tx + 148, ty + 29, 8);
-    pdf.text(sh ? `Sheet t = ${fmt(sh.t, 2)} mm` : `Size ${fmt(size[0], 1)} × ${fmt(size[1], 1)} × ${fmt(size[2], 1)} mm`, tx + 8, ty + 7, 8);
-    pdf.text(`Units: mm · Sheet ${idx}/${total} · Forma`, tx + 148, ty + 7, 8);
+    const st = this.partStats(b); const mat = MATS[S.mat] || MATS[0];
+    const sorted = [...size].sort((a, c) => c - a); const isPlate = !sh && sorted[2] > 0 && sorted[2] <= 25 && sorted[2] * 8 < sorted[1];
+    const thick = sh ? sh.t : isPlate ? sorted[2] : null;
+    const r0 = (v) => fmt(v, v >= 100 ? 0 : 1);
+    const t = {
+      project: S.project, assembly: S.assembly, architect: S.architect, color: S.color, notes: S.notes,
+      date: new Date().toLocaleDateString('en-GB'), material: mat[1], area: fmt(st.area / 1e6, 3),
+      size: sh ? `${r0(sh.prof.flatL)} x ${r0(Math.abs(sh.w))}` : isPlate ? `${r0(sorted[0])} x ${r0(sorted[1])}` : `${r0(size[0])} x ${r0(size[1])} x ${r0(size[2])}`,
+      name: b.part.name, desc: sh || isPlate ? 'SHEETMETAL' : 'PART', weight: fmt((st.vol * mat[2]) / 1e6, 3) + 'kg',
+      thick: thick ? fmt(thick, 2) : '', process: sh ? (sh.prof.lines.length ? 'LASER + BEND' : 'LASER') : isPlate ? 'LASER' : '', qty: String(b.part.qty), page: idx, pages: total,
+    };
+    this.titleBlock(pdf, t);
+    const INK = [0, 0, 0]; const HEAD = 12;
     const iso = await this.isoShot(b);
     if (sh) {
       const pr = sh.prof;
       const box2 = (P2) => { let a = [Infinity, Infinity], c = [-Infinity, -Infinity]; for (const p of P2) { a = [Math.min(a[0], p[0]), Math.min(a[1], p[1])]; c = [Math.max(c[0], p[0]), Math.max(c[1], p[1])]; } return { a, c, w: c[0] - a[0], h: c[1] - a[1] }; };
-      // מידה שתמיד יוצאת החוצה מהצורה (לפי המרכז שלה)
-      const dimOut = (a, b, dist, label, ctr) => { const nrm = D2.left(D2.norm(D2.sub(b, a))); const out = D2.sub(D2.mul(D2.add(a, b), 0.5), ctr); pdf.dim(a, b, D2.dot(nrm, out) >= 0 ? dist : -dist, label); };
+      const dimOut = (a, b2, dist, label, ctr) => { const nrm = D2.left(D2.norm(D2.sub(b2, a))); const out = D2.sub(D2.mul(D2.add(a, b2), 0.5), ctr); pdf.dim(a, b2, D2.dot(nrm, out) >= 0 ? dist : -dist, label); };
       // ---- מבט צד: הפרופיל המכופף ----
       const pb = box2([...pr.poly, ...pr.pts]);
-      const sc1 = pickScale(Math.min(400 / (pb.w * MM || 1), 158 / (pb.h * MM || 1))); const k1 = sc1 * MM;
-      const ox = 60 + (420 - pb.w * k1) / 2 - pb.a[0] * k1, oy = 380 + (160 - pb.h * k1) / 2 - pb.a[1] * k1; const T = (p) => [ox + p[0] * k1, oy + p[1] * k1];
-      pdf.color([20, 22, 28]).text('SIDE VIEW (PROFILE)', 40, 560, 9, { bold: true }).text(`Scale ${scaleTxt(sc1)}`, 520, 560, 8, { align: 'r' });
-      pdf.lw(1.1).color([20, 22, 28]).poly(pr.poly.map(T), true);
+      const sc1 = pickScale(Math.min(520 / (pb.w * MM || 1), 200 / (pb.h * MM || 1))); const k1 = sc1 * MM;
+      const ox = 80 + (560 - pb.w * k1) / 2 - pb.a[0] * k1, oy = 540 + (220 - pb.h * k1) / 2 - pb.a[1] * k1; const T = (p) => [ox + p[0] * k1, oy + p[1] * k1];
+      pdf.color(INK).text(`SIDE VIEW   SCALE ${scaleTxt(sc1).replace(':', ' : ')}`, 360, 800, HEAD, { align: 'c' });
+      pdf.lw(1).color(INK).poly(pr.poly.map(T), true);
       const n = pr.pts.length - 1;
-      for (let i = 0; i < n; i++) pdf.dim(T(pr.pts[i]), T(pr.pts[i + 1]), -sh.side * (16 + sh.t * k1), fmt(pr.L[i], 2));
+      for (let i = 0; i < n; i++) pdf.dim(T(pr.pts[i]), T(pr.pts[i + 1]), -sh.side * (20 + sh.t * k1), fmt(pr.L[i], 2));
       for (let i = 0; i < n - 1; i++) {
-        const P0 = T(pr.pts[i + 1]); const bis = D2.norm(D2.add(D2.mul(pr.d[i], -1), pr.d[i + 1]));
-        const inside = D2.dot(bis, D2.mul(pr.nl[i], sh.side)) >= 0 || true; const q = D2.add(P0, D2.mul(bis, sh.t * k1 + 18));
-        pdf.color([61, 107, 255]).text(`${fmt(180 - deg(pr.bends[i].th), 1)}°`, q[0], q[1], 9, { align: 'c', mid: true, bold: true });
+        const P0 = T(pr.pts[i + 1]); const bis = D2.norm(D2.add(D2.mul(pr.d[i], -1), pr.d[i + 1])); const q = D2.add(P0, D2.mul(bis, sh.t * k1 + 22));
+        pdf.color(INK).text(`${fmt(180 - deg(pr.bends[i].th), 1)}°`, q[0], q[1], 11, { align: 'c', mid: true });
       }
-      const outside = pr.bends.reduce((s, b) => s + b.sg, 0) * sh.side >= 0;
-      pdf.color([60, 64, 72]).text(`Thickness ${fmt(sh.t, 2)} mm  ·  Inside radius R${fmt(sh.r, 2)}  ·  K-factor ${fmt(sh.k, 2)}  ·  ${outside ? 'Outside' : 'Inside'} dimensions to virtual sharp`, 40, 342, 7.5);
-      // ---- פריסה שטוחה (הצלע הארוכה לרוחב הדף) ----
+      const outside = pr.bends.reduce((s, b2) => s + b2.sg, 0) * sh.side >= 0;
+      pdf.color(INK).text(`t = ${fmt(sh.t, 2)}   R${fmt(sh.r, 2)} (inside)   K = ${fmt(sh.k, 2)}   ${outside ? 'outside' : 'inside'} dimensions`, 360, 505, 10, { align: 'c' });
+      // ---- פריסה שטוחה ----
       const L = pr.flatL, flatW = Math.abs(sh.w); const rot = flatW > L;
       const fw = rot ? flatW : L, fh = rot ? L : flatW;
-      const sc2 = pickScale(Math.min(400 / (fw * MM), 150 / (fh * MM))); const k2 = sc2 * MM;
-      const fx = 70 + (400 - fw * k2) / 2, fy = 135 + (150 - fh * k2) / 2;
+      const sc2 = pickScale(Math.min(520 / (fw * MM), 230 / (fh * MM))); const k2 = sc2 * MM;
+      const fx = 100 + (520 - fw * k2) / 2, fy = 175 + (250 - fh * k2) / 2;
       const F = (x, y) => (rot ? [fx + y * k2, fy + (L - x) * k2] : [fx + x * k2, fy + y * k2]);
       const ctr = F(L / 2, flatW / 2);
-      pdf.color([20, 22, 28]).text(`FLAT PATTERN  ${fmt(L, 2)} × ${fmt(flatW, 2)} mm`, 40, 318, 9, { bold: true }).text(`Scale ${scaleTxt(sc2)}`, 520, 318, 8, { align: 'r' });
-      pdf.lw(1.1).color([20, 22, 28]).poly([F(0, 0), F(L, 0), F(L, flatW), F(0, flatW)], true);
-      pdf.lw(0.6).color([214, 40, 40]).dash([5, 3]); for (const ln of pr.lines) pdf.line(F(ln.x, 0), F(ln.x, flatW)); pdf.dash(null);
-      for (const ln of pr.lines) { const m = F(ln.x, flatW / 2); pdf.color([214, 40, 40]).text(`${ln.b.up ? 'UP' : 'DOWN'} ${fmt(deg(ln.b.th), 1)}° R${fmt(sh.r, 2)}`, m[0] + (rot ? 0 : -3), m[1] + (rot ? 3 : 0), 7, { rot: rot ? 0 : 90, align: 'c' }); }
-      dimOut(F(0, 0), F(L, 0), 16, fmt(L, 2), ctr); dimOut(F(0, 0), F(0, flatW), 16, fmt(flatW, 2), ctr);
-      let lvl = 0; for (const ln of pr.lines) { lvl++; dimOut(F(0, flatW), F(ln.x, flatW), 14 + lvl * 13, fmt(ln.x, 2), ctr); }
-      pdf.color([60, 64, 72]).text('Dashed red = bend line (middle of the bend). UP/DOWN as seen on this view. DXF layers: CUT, BEND, NOTES.', 40, 100, 7.5);
+      pdf.color(INK).text(`FLAT PATTERN   SCALE ${scaleTxt(sc2).replace(':', ' : ')}`, 360, 470, HEAD, { align: 'c' });
+      pdf.lw(1).color(INK).poly([F(0, 0), F(L, 0), F(L, flatW), F(0, flatW)], true);
+      pdf.lw(0.5).dash([8, 3, 2, 3]); for (const ln of pr.lines) pdf.line(F(ln.x, 0), F(ln.x, flatW)); pdf.dash(null);
+      for (const ln of pr.lines) { const m = F(ln.x, flatW / 2); pdf.color(INK).text(`${ln.b.up ? 'UP' : 'DOWN'} ${fmt(deg(ln.b.th), 1)}° R${fmt(sh.r, 2)}`, m[0] + (rot ? 0 : -4), m[1] + (rot ? 4 : 0), 9, { rot: rot ? 0 : 90, align: 'c' }); }
+      dimOut(F(0, 0), F(L, 0), 20, fmt(L, 2), ctr); dimOut(F(0, 0), F(0, flatW), 20, fmt(flatW, 2), ctr);
+      let lvl = 0; for (const ln of pr.lines) { lvl++; dimOut(F(0, flatW), F(ln.x, flatW), 18 + lvl * 17, fmt(ln.x, 2), ctr); }
       // ---- טבלת כיפופים ----
-      const bx = 548, top = 285; pdf.color([20, 22, 28]).text('BENDS', bx, top, 9, { bold: true });
-      const cols = [0, 26, 84, 146, 200]; const hdr = ['#', 'Angle', 'Direction', 'Inner R', 'Allowance'];
-      const rowsN = pr.lines.length; pdf.lw(0.4).rect(bx, top - 22 - rowsN * 14, 280, 16 + rowsN * 14).line([bx, top - 22], [bx + 280, top - 22]);
-      hdr.forEach((s2, i2) => pdf.text(s2, bx + cols[i2] + 5, top - 17, 7.5, { bold: true }));
-      pr.lines.forEach((ln, i2) => { const y = top - 33 - i2 * 14; [String(i2 + 1), `${fmt(deg(ln.b.th), 1)}°`, ln.b.up ? 'UP' : 'DOWN', `R${fmt(sh.r, 2)}`, `${fmt(ln.b.ba, 3)} mm`].forEach((s2, j2) => pdf.text(s2, bx + cols[j2] + 5, y, 7.5)); });
-      if (iso) pdf.image(iso.jpeg, iso.w, iso.h, 548, 310, 270, 180).text('3D VIEW', 548, 560, 9, { bold: true });
+      const bx = 740, top = 430, tw2 = 410; pdf.color(INK).text('BEND TABLE', bx + tw2 / 2, top + 8, HEAD, { align: 'c' });
+      const cols = [0, 40, 120, 210, 300]; const hdr = ['#', 'ANGLE', 'DIRECTION', 'RADIUS', 'ALLOWANCE'];
+      const rowsN = pr.lines.length; pdf.lw(0.5).color(INK).rect(bx, top - 20 - rowsN * 18, tw2, 20 + rowsN * 18).line([bx, top - 20], [bx + tw2, top - 20]);
+      hdr.forEach((s2, i2) => pdf.text(s2, bx + cols[i2] + 8, top - 14, 10));
+      pr.lines.forEach((ln, i2) => { const y = top - 34 - i2 * 18; [String(i2 + 1), `${fmt(deg(ln.b.th), 1)}°`, ln.b.up ? 'UP' : 'DOWN', `R${fmt(sh.r, 2)}`, `${fmt(ln.b.ba, 3)}`].forEach((s2, j2) => pdf.text(s2, bx + cols[j2] + 8, y, 10.5)); });
+      if (iso) pdf.image(iso.jpeg, iso.w, iso.h, 740, 470, 420, 280);
       return;
     }
     // ---- גוף רגיל: 3 מבטים + מידות כלליות ----
     const bv = this.scene.bodyViews.get(b.id); const E = bv ? bv.edges : [];
-    // סידור: FRONT למעלה משמאל, RIGHT מימינו, TOP מתחתיו — מיושרים, עם מרווח למידות
-    const [X, Y, Z] = size; const G = 70;
-    const sc = pickScale(Math.min((470 - G) / ((X + Y) * MM || 1), (420 - G) / ((Z + Y) * MM || 1))); const k = sc * MM;
-    const fx0 = 70, fyTop = 530; const front = { x: fx0, y: fyTop - Z * k }; const right = { x: fx0 + X * k + G, y: front.y }; const topv = { x: fx0, y: front.y - G - Y * k };
+    const [X, Y, Z] = size; const G = 90;
+    const sc = pickScale(Math.min((640 - G) / ((X + Y) * MM || 1), (600 - G) / ((Z + Y) * MM || 1))); const k = sc * MM;
+    const fx0 = 90, fyTop = 790; const front = { x: fx0, y: fyTop - Z * k }; const right = { x: fx0 + X * k + G, y: front.y }; const topv = { x: fx0, y: front.y - G - Y * k };
     const views = [{ name: 'FRONT', u: 0, v: 2, ...front }, { name: 'RIGHT', u: 1, v: 2, ...right }, { name: 'TOP', u: 0, v: 1, ...topv }];
-    for (const V of views) {
-      const T = (p) => [V.x + (p[V.u] - bb.min[V.u]) * k, V.y + (p[V.v] - bb.min[V.v]) * k];
-      const w0 = bb.max[V.u] - bb.min[V.u], h0 = bb.max[V.v] - bb.min[V.v];
-      pdf.color([20, 22, 28]).text(V.name, V.x, V.y + h0 * k + 10, 9, { bold: true });
-      pdf.lw(0.8).color([20, 22, 28]);
+    for (const Vw of views) {
+      const T = (p) => [Vw.x + (p[Vw.u] - bb.min[Vw.u]) * k, Vw.y + (p[Vw.v] - bb.min[Vw.v]) * k];
+      const w0 = bb.max[Vw.u] - bb.min[Vw.u], h0 = bb.max[Vw.v] - bb.min[Vw.v];
+      pdf.color(INK).text(Vw.name, Vw.x + (w0 * k) / 2, Vw.y - 42, 11, { align: 'c' });
+      pdf.lw(0.8).color(INK);
       for (let i = 0; i < E.length; i += 6) { const a = T([E[i], E[i + 1], E[i + 2]]), c = T([E[i + 3], E[i + 4], E[i + 5]]); if (Math.hypot(a[0] - c[0], a[1] - c[1]) > 0.05) pdf.line(a, c); }
-      pdf.dim([V.x, V.y], [V.x + w0 * k, V.y], -14, fmt(w0, 2)); pdf.dim([V.x, V.y + h0 * k], [V.x, V.y], -14, fmt(h0, 2));
+      pdf.dim([Vw.x, Vw.y], [Vw.x + w0 * k, Vw.y], -18, fmt(w0, 2)); pdf.dim([Vw.x, Vw.y + h0 * k], [Vw.x, Vw.y], -18, fmt(h0, 2));
     }
-    pdf.color([60, 64, 72]).text(`Scale ${scaleTxt(sc)}  ·  All edges shown (including hidden)`, 40, 560, 8);
-    if (iso) pdf.image(iso.jpeg, iso.w, iso.h, 548, 300, 270, 180).text('3D VIEW', 548, 560, 9, { bold: true });
+    pdf.color(INK).text(`SCALE ${scaleTxt(sc).replace(':', ' : ')}`, 1150, 800, 11, { align: 'r' });
+    if (iso) pdf.image(iso.jpeg, iso.w, iso.h, 740, 420, 420, 280);
+  };
+
+  // ---------- חלון לפני הייצוא: שם וכמות לכל חלק + פרטי הפרויקט ----------
+  P.mfgDialog = function (list, S) {
+    return new Promise((res) => {
+      const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'cls') e.className = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v); } for (const c of kids) if (c != null) e.append(c); return e; };
+      const inp = (v, attrs = {}) => { const i = el('input', attrs); i.value = v ?? ''; return i; };
+      const wrap = el('div', { cls: 'mfgback' }); const box = el('div', { cls: 'mfgbox' }); wrap.append(box);
+      const f = { project: inp(S.project), assembly: inp(S.assembly, { placeholder: 'e.g. M16 500' }), architect: inp(S.architect), color: inp(S.color, { placeholder: 'e.g. RAL 9005' }), prefix: inp(S.prefix, { maxlength: 6 }) };
+      const mat = el('select'); MATS.forEach((m, i) => { const o = el('option', { value: i }, m[0] + ' — ' + m[1]); if (i === +S.mat) o.selected = true; mat.append(o); });
+      const notes = el('textarea', { rows: 5, dir: 'auto' }); notes.value = S.notes;
+      const fld = (lbl, x) => el('label', { cls: 'mfgf' }, el('span', {}, lbl), x);
+      const rows = list.map((b) => ({ b, name: inp(b.part.name, { dir: 'auto' }), qty: inp(b.part.qty, { type: 'number', min: 1, step: 1, inputmode: 'numeric' }) }));
+      const table = el('div', { cls: 'mfgparts' }, el('div', { cls: 'mfgrow mfghd' }, el('span', {}, '#'), el('span', {}, 'Part name'), el('span', {}, 'Qty'), el('span', {}, 'Body')));
+      rows.forEach((r, i) => {
+        const minus = el('button', { cls: 'mfgq', onclick: () => { r.qty.value = Math.max(1, (+r.qty.value || 1) - 1); } }, '−');
+        const plus = el('button', { cls: 'mfgq', onclick: () => { r.qty.value = (+r.qty.value || 0) + 1; } }, '+');
+        table.append(el('div', { cls: 'mfgrow' }, el('span', { cls: 'mfgi' }, String(i + 1)), r.name, el('span', { cls: 'mfgqty' }, minus, r.qty, plus), el('span', { cls: 'mfgb' }, r.b.name || '')));
+      });
+      const regen = el('button', { cls: 'mfglink', onclick: () => { rows.forEach((r, i) => { r.name.value = `${f.prefix.value || 'P'}-${String(i + 1).padStart(2, '0')}`; }); } }, 'Rename all with prefix');
+      const close = (ok) => {
+        wrap.remove(); if (!ok) return res(null);
+        const d = { project: f.project.value, assembly: f.assembly.value, architect: f.architect.value, color: f.color.value, mat: +mat.value, prefix: f.prefix.value || 'P' };
+        this.doc.mfg = d; try { localStorage.setItem('forma-mfg', JSON.stringify({ architect: d.architect, mat: d.mat, notes: notes.value, prefix: d.prefix })); } catch (e) {}
+        rows.forEach((r, i) => { r.b.part = { name: r.name.value.trim() || `${d.prefix}-${String(i + 1).padStart(2, '0')}`, qty: Math.max(1, Math.round(+r.qty.value || 1)) }; });
+        this.scheduleSave && this.scheduleSave();
+        res({ ...d, notes: notes.value });
+      };
+      box.append(
+        el('div', { cls: 'mfghead' }, el('b', {}, 'Drawings: PDF + DXF'), el('span', {}, `${list.length} part${list.length > 1 ? 's' : ''} · A3 · MOGLI sheet`)),
+        el('div', { cls: 'mfggrid' }, fld('Project', f.project), fld('Assembly', f.assembly), fld('Architect', f.architect), fld('Material', mat), fld('Color', f.color), fld('Name prefix', f.prefix)),
+        table, regen,
+        el('details', { cls: 'mfgnotes' }, el('summary', {}, 'Sheet notes (left side)'), notes),
+        el('div', { cls: 'mfgbtns' }, el('button', { cls: 'mfgcancel', onclick: () => close(false) }, 'Cancel'), el('button', { cls: 'mfgok', onclick: () => close(true) }, 'Export')),
+      );
+      document.body.append(wrap);
+    });
   };
 
   // לחיצה אחת: PDF עם שרטוט לכל חלק + DXF לחיתוך לכל חלק
-  P.exportMfg = async function () {
+  P.exportMfg = async function (opts = {}) {
     const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
     const list = this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));
     if (!list.length) { this.toast('Nothing to export'); return; }
+    let S = this.mfgSettings(); this.ensurePartNames(list, S.prefix);
+    if (!opts.noDialog) { S = await this.mfgDialog(list, S); if (!S) return; }
     this.toast('Preparing drawings…', 20000);
-    const pdf = new Pdf(); let i = 0; for (const b of list) await this.drawPage(pdf, b, ++i, list.length);
+    await Pdf.loadFonts();
+    const pdf = new Pdf(); let i = 0; for (const b of list) await this.drawPage(pdf, b, ++i, list.length, S);
     const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '_');
-    const files = [new File([pdf.bytes()], safe(this.doc.name) + ' - drawings.pdf', { type: 'application/pdf' })];
-    for (const b of list) { const d = this.dxfOf(b); if (d) files.push(new File([d.text], safe(b.name || 'part') + (d.kind === 'flat' ? ' - flat' : '') + '.dxf', { type: 'application/dxf' })); }
+    const files = [new File([pdf.bytes()], safe(S.project || this.doc.name) + ' - drawings.pdf', { type: 'application/pdf' })];
+    for (const b of list) { const d = this.dxfOf(b); if (d) files.push(new File([d.text], safe(b.part.name) + (b.part.qty > 1 ? ` x${b.part.qty}` : '') + '.dxf', { type: 'application/dxf' })); }
     this._lastMfg = files;
     await this.saveFiles(files);
     this.toast(`Exported ${files.length} files`, 2200);

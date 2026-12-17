@@ -1,0 +1,4 @@
+fonts used inside the exported PDF drawings (subsets, renamed):
+- formasans.ttf  = subset of Liberation Sans 2 (Red Hat) — SIL Open Font License 1.1
+- formagothic.ttf = subset of TeX Gyre Adventor (GUST e-foundry), converted to TrueType — GUST Font License
+mogli-logo.jpg = MOGLI Construction logo (taken from the company drawing sheet)

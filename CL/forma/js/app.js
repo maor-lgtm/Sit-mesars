@@ -282,9 +282,9 @@ class App {
   }
   toJSON() {
     const d = this.doc;
-    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, scans: d.scans || [], bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, sheet: b.sheet, mesh: packBody(b.mf) })) };
+    return { id: d.id, name: d.name, nid: d.nid, sketches: d.sketches, env: d.env, vizExp: d.vizExp, noShadow: d.noShadow, scans: d.scans || [], bodies: d.bodies.map((b) => ({ id: b.id, name: b.name, hidden: !!b.hidden, color: b.color, mat: b.mat, sheet: b.sheet, part: b.part, mesh: packBody(b.mf) })), mfg: d.mfg };
   }
-  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, scans: j.scans || [], sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, sheet: b.sheet, mf: unpackBody(b.mesh) })) }; }
+  fromJSON(j) { return { id: j.id, name: j.name, nid: j.nid || 1, env: j.env, vizExp: j.vizExp, noShadow: j.noShadow, scans: j.scans || [], sketches: j.sketches || [], bodies: (j.bodies || []).map((b) => ({ id: b.id, name: b.name, hidden: b.hidden, color: b.color, mat: b.mat, sheet: b.sheet, part: b.part, mf: unpackBody(b.mesh) })), mfg: j.mfg }; }
   scheduleSave() { clearTimeout(this._sv); this._sv = setTimeout(() => this.saveNow(), 900); }
   async saveNow(thumb) {
     clearTimeout(this._sv); if (!this.doc) return;
