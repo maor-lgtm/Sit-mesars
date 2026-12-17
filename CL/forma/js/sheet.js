@@ -331,7 +331,7 @@ export function installSheet(P) {
     return { area: A, vol: Math.abs(V) };
   };
   const MATS = [['Aluminium 5052', '5052-O', 2.68], ['Aluminium 6061', 'Alloy 6061', 2.7], ['Aluminium 1050', 'AL 1050', 2.71], ['Steel', 'ST-37', 7.85], ['Galvanized steel', 'Galvanized', 7.85], ['Stainless 304', 'SS 304', 7.93], ['Stainless 316', 'SS 316', 8.0], ['Corten', 'Corten', 7.85]];
-  const DEF_NOTES = 'כל המידות במ"מ\nטולרנס ±0.1 מ"מ\nאבי 0528343798\nמשרד 099564079\none.eng@one1.biz';
+  const DEF_NOTES = 'כל המידות במ"מ\nטולרנס ±0.1 מ"מ';
   P.mfgSettings = function () {
     let g = {}; try { g = JSON.parse(localStorage.getItem('forma-mfg') || '{}'); } catch (e) {}
     const d = this.doc.mfg || {};
