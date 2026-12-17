@@ -9,7 +9,7 @@ import { v3, analyzeFaces } from './geo.js';
 import { toWorld, curvePts, triangulateLoops, pointInLoops } from './kernel.js';
 
 export const C = {
-  accent: 0x3d6bff, accentHi: 0x6f92ff, body: '#cbcbcd', edge: 0x1f1f22, curve: 0x2a2c31, curveCons: 0x8c8c90,
+  accent: 0x3d6bff, accentHi: 0x6f92ff, body: '#e2e4e9', edge: 0x2a2d35, curve: 0x2a2c31, curveCons: 0x8c8c90,
   region: 0x8fb0ff, regionSel: 0x3d6bff, hover: 0xffa53d,
 };
 
@@ -29,10 +29,13 @@ export class Scene3D {
     this.scene.add(this.camera);
     try { const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; } catch (e) { /* */ }
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 0.95;
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7385, 0.35));
-    const key = new THREE.DirectionalLight(0xffffff, 2.2); key.position.set(-0.5, 0.8, 1.2); this.camera.add(key);
+    this.hemi = new THREE.HemisphereLight(0xf4f6ff, 0x5d6475, 1.8); this.scene.add(this.hemi);
+    const key = new THREE.DirectionalLight(0xfffaf2, 4.0); key.position.set(-1.6, 1.3, 0.55); this.camera.add(key);
     this.keyLight = key; this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.VSMShadowMap;
-    const fill = new THREE.DirectionalLight(0xe3ecff, 0.35); fill.position.set(1, -0.3, 0.6); this.camera.add(fill);
+    const fill = new THREE.DirectionalLight(0xdfe8ff, 0.9); fill.position.set(1.2, -0.5, 0.5); this.camera.add(fill);
+    // האורות צמודים למצלמה — גם המטרה שלהם, אחרת הם תמיד מאירים מכיוון המבט וכל הפאות נראות באותו גוון
+    this.fillLight = fill;
+    for (const L of [key, fill]) { L.target.position.set(0, 0, -1); this.camera.add(L.target); }
     this.groups = {};
     for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo', 'section']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
     this.lineMats = new Set(); this.labels = new Map(); this.handlers = {}; this.pointers = new Map();
@@ -219,8 +222,8 @@ export class Scene3D {
     if (!b.ghost) this.applyMode(mat);
     const m = new THREE.Mesh(geo, mat); m.userData.bodyId = b.id; m.castShadow = true;
     const group = new THREE.Group(); group.add(m);
-    const ed = this.segs(info.edges, C.edge, 1.3, {}); ed.userData.edges = true; ed.visible = !this.vizOn; group.add(ed);
-    const bv = { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id };
+    const ed = this.segs(info.edges, C.edge, 1.7, {}); ed.userData.edges = true; ed.visible = !this.vizOn; group.add(ed);
+    const bv = { group, mesh: m, info, pos, tris, edges: info.edges, id: b.id, b };
     if (this.secPlane && !b.ghost) this.clipBody(bv, true);
     return bv;
   }
@@ -268,8 +271,10 @@ export class Scene3D {
   clipped(pt) { return !!this.secPlane && this.secPlane.distanceToPoint(new THREE.Vector3(pt[0], pt[1], pt[2])) < -1e-6; }
   // חומר הגוף: ברירת מחדל, או חומר מהספרייה (b.mat) בצבע הגוף
   bodyMaterial(b) {
-    const base = { color: new THREE.Color(b.color || C.body), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 };
+    const base = { color: new THREE.Color(b.color || (this.vizOn ? '#cbcbcd' : C.body)), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, side: THREE.DoubleSide, transparent: !!b.ghost, opacity: b.ghost ? 0.35 : 1 };
     const md = !b.ghost && b.mat && MAT[b.mat];
+    // מצב מודל: חומר מט — כל פאה בגוון אחר לפי כיוון האור (כמו בתוכנות CAD); בהדמיה: חומר עם השתקפויות
+    if (!md && !this.vizOn) return new THREE.MeshLambertMaterial({ ...base });
     if (!md) return new THREE.MeshStandardMaterial({ ...base, metalness: 0.15, roughness: 0.5, envMapIntensity: 0.55 });
     const p = { ...md.p }; const ei = p.envMapIntensity ?? 1; delete p.envMapIntensity;
     const mat = new THREE.MeshPhysicalMaterial({ ...base, ...p, envMapIntensity: ei * (this.vizEnv ? this.vizEnv.env : 0.8) });
@@ -308,9 +313,12 @@ export class Scene3D {
     this.el.style.background = e ? e.bg : '';
     this.renderer.toneMappingExposure = e ? 0.95 * e.exp : 0.95;
     this.keyLight.color.set(e && e.tint ? e.tint : 0xffffff);
+    // מצב מודל: אור חזק לחומר המט; הדמיה: האור המקורי לחומרים עם השתקפויות
+    this.hemi.intensity = on ? 0.35 : 1.8; this.keyLight.intensity = on ? 2.2 : 4.0; this.fillLight.intensity = on ? 0.35 : 0.9;
     for (const bv of this.bodyViews.values()) {
       for (const ch of bv.group.children) if (ch.userData.edges) ch.visible = !on;
       if (bv.silh) bv.silh.visible = !on;
+      if (bv.b && !bv.b.mat && !bv.b.ghost) { const old = bv.mesh.material; const nm = this.bodyMaterial(bv.b); nm.clippingPlanes = old.clippingPlanes; nm.side = old.side; this.applyMode(nm); bv.mesh.material = nm; old.dispose(); }
       const m = bv.mesh.material; if (m.userData.envI !== undefined) m.envMapIntensity = m.userData.envI * (e ? e.env : 0.8);
     }
     this.updateShadow(); this.needs = true;
@@ -508,7 +516,9 @@ export class Scene3D {
     if (this.onRender) this.onRender();
   }
   render() { this.needs = true; }
-  thumbnail(w = 360, h = 240) {
+  thumbnail(w = 360, h = 240, box) {
+    const cam = { t: this.target.clone(), h: this.viewH };
+    if (box && !box.isEmpty()) { const f = this.fitParams(box, this.yaw, this.pitch); this.target.fromArray(f.c); this.viewH = f.h * 0.95; this.updateCamera(); }
     const grid = this.groups.grid.visible; this.groups.grid.visible = false;
     for (const g of ['sketches', 'hl', 'draft', 'gizmo', 'preview']) this.groups[g].visible = false;
     this.renderer.render(this.scene, this.camera);
@@ -516,6 +526,7 @@ export class Scene3D {
     const src = this.canvas; const s = Math.max(w / src.width, h / src.height);
     ctx.drawImage(src, (w - src.width * s) / 2, (h - src.height * s) / 2, src.width * s, src.height * s);
     this.groups.grid.visible = grid; for (const g of ['hl', 'draft', 'gizmo', 'preview']) this.groups[g].visible = true; this.groups.sketches.visible = !this.vizOn; this.needs = true;
+    if (box && !box.isEmpty()) { this.target.copy(cam.t); this.viewH = cam.h; this.updateCamera(); }
     return c.toDataURL('image/png');
   }
 

@@ -291,7 +291,7 @@ class App {
     const list = await this.listProjects(); let e = list.find((p) => p.id === j.id);
     if (!e) { e = { id: j.id }; list.push(e); }
     e.name = j.name; e.updated = Date.now();
-    if (thumb || !e.thumb) { try { e.thumb = this.scene.thumbnail(); } catch (er) { /* */ } }
+    if (thumb || !e.thumb || !this._thumbT || Date.now() - this._thumbT > 15000) { try { e.thumb = this.scene.thumbnail(360, 240, this.modelBox()); this._thumbT = Date.now(); } catch (er) { /* */ } }
     await store.set('list', list);
   }
   renameDoc() { const n = prompt('Design name', this.doc.name); if (n) { this.doc.name = n; this.refreshUI(); this.scheduleSave(); } }
@@ -457,6 +457,8 @@ class App {
     if (only('region')) B('look', 'Look at', () => this.lookAtSel());
     B('trash', 'Delete', () => this.deleteSel(), 'danger');
     el.append(...items); el.classList.add('on');
+    // כשחלון הפעולה פתוח (חץ אקסטרוד מחכה) — השורה עולה מעליו
+    const opp = $('#oppanel'); el.style.bottom = autoIdle && opp && opp.offsetHeight ? `calc(var(--safe-b) + ${opp.offsetHeight + 28}px)` : '';
   }
   renderInfo() {
     const el = $('#info'); const parts = [];

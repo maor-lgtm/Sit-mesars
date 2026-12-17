@@ -203,7 +203,7 @@ export function installOps(P) {
       const tip = v3.add(base, v3.mul(g.dir, S.wpp * 40));
       const act = this.gzDrag && this.gzDrag.hd && this.gzDrag.hd.key === 'arrow';
       g.handles.push({ key: 'arrow', pt: base, a: base, b: tip, d: g.dir, len: S.wpp * 40 });
-      const hEl = S.label('gz:h', '<div class="ico">' + (g.white ? SVG_DBL_W : SVG_DBL) + '</div>', base, 'gzico gzx' + (g.white ? ' w' : '') + (act ? ' act' : ''));
+      const hEl = S.label('gz:h', '<div class="ico">' + (g.white !== false ? SVG_DBL_W : SVG_DBL) + '</div>', base, 'gzico gzx' + (g.white !== false ? ' w' : '') + (act ? ' act' : ''));
       hEl._seg = [base, tip]; hEl._rot0 = 0;
       const far = v3.len(v3.sub(base, g.origin)) > S.wpp * 4;
       if (far) S.groups.gizmo.add(S.segs([...g.origin, ...base], 0x1b1c20, 1.3, { depthTest: false, order: 30, dashed: true, dash: 5, gap: 4 }));
