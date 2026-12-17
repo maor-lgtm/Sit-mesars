@@ -302,3 +302,5 @@ svg { display: block; }
 .mfgbtns button { border: 0; border-radius: 12px; padding: 11px 20px; font-size: 15px; font-weight: 600; }
 .mfgcancel { background: #eef0f4; color: #1b1c20; } .mfgok { background: #3d6bff; color: #fff; }
 @media (max-width: 520px) { .mfggrid { grid-template-columns: 1fr; } .mfgrow { grid-template-columns: 22px 1fr 120px; } .mfgb { display: none; } }
+.mfgcheck { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #1b1c20; }
+.mfgcheck input { width: 20px; height: 20px; accent-color: #3d6bff; }

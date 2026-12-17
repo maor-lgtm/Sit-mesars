@@ -454,6 +454,7 @@ class App {
     if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
     if (only('body') || only('face')) B('export', 'Drawings', () => this.exportMfg());
+    if (only('body') || only('face')) B('export', 'STEP', () => this.exportPartsSTEP());
     if (only('curve') && this.sel.every((s) => this.sk(s.skId)?.curves.find((c) => c.id === s.cid)?.t === 'line')) B('sheet', 'Sheet Metal', () => this.startOp('sheet'));
     if (only('curve') || only('region') || (only('face') && this.sel.every((s) => s.planar))) B('offset', 'Offset Edge', () => this.startOp('offset'));
     if (only('curve') && this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel());
@@ -597,6 +598,7 @@ class App {
     this.menu(anchor, [
       { icon: 'export', label: 'Drawings: PDF + DXF (cutting)', fn: () => this.exportMfg() },
       { icon: 'export', label: 'Export STEP (CAD)', fn: () => this.exportSTEP() },
+      { icon: 'export', label: 'STEP: one file per part', fn: () => this.exportPartsSTEP() },
       { icon: 'export', label: 'Export STL (3D print)', fn: () => this.exportSTL() },
       { icon: 'export', label: 'Save design file (.forma)', fn: () => this.saveFile(new Blob([JSON.stringify(this.toJSON())], { type: 'application/json' }), this.doc.name + '.forma') },
       { sep: 1 },
