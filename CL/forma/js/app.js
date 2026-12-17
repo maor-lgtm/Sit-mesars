@@ -193,7 +193,7 @@ class App {
     // יישור לקצוות: לפי הפאה שעליה הסקיצה (אם יש), אחרת לפי הקו הארוך בסקיצה
     let align = sk ? this.sketchAlign(sk) : null;
     const face = sk && sk.bodyId && this.faceUnder(frame, sk.bodyId); if (face) align = this.faceAlign(face) || align;
-    this.scene.lookAtFrame(frame, pts.length ? pts : null, this.scene.viewH * 0.7, align); // בלי קפיצת זום קיצונית על סקיצה קטנה
+    this.scene.lookAtFrame(frame, pts.length ? pts : null, this.scene.viewH, align); // הזום לא משתנה (רק מתרחק אם הסקיצה לא נכנסת) — לחיצה חוזרת לא "קופצת" פנימה
   }
   async takeScreenshot() {
     const c = this.scene.screenshot();
@@ -453,7 +453,7 @@ class App {
     }
     if (only('body') && this.sel.length >= 2) { B('union', 'Union', () => this.startOp('union')); B('subtract', 'Subtract', () => this.startOp('subtract')); B('intersect', 'Intersect', () => this.startOp('intersect')); }
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
-    if (only('body') && this.sel.length === 1) { const sb = this.doc.bodies.find((x) => x.id === this.sel[0].bodyId); if (sb && this.sheetOf(sb)) B('sheet', 'Edit Sheet', () => this.startOp('sheetEdit', { bodyId: sb.id }), 'primary'); }
+    if (only('body') && this.sel.length === 1) { const sb = this.doc.bodies.find((x) => x.id === this.sel[0].bodyId); if (sb && this.sheetOf(sb) && !this.sheetOf(sb).modified) B('sheet', 'Edit Sheet', () => this.startOp('sheetEdit', { bodyId: sb.id }), 'primary'); }
     if (only('body') || only('face')) B('export', 'Drawings', () => this.exportMfg());
     if (only('body') || only('face')) B('export', 'STEP', () => this.exportPartsSTEP());
     if (only('curve') && this.sel.every((s) => this.sk(s.skId)?.curves.find((c) => c.id === s.cid)?.t === 'line')) B('sheet', 'Sheet Metal', () => this.startOp('sheet'));

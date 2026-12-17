@@ -289,14 +289,19 @@ export function installOps(P) {
     let hd = this.gizmoHit(ev);
     if (!hd && anywhere && ev.type !== 'touch' && g.kind === 'arrow') hd = g.handles[0];
     if (!hd) return false;
-    if (hd.ring || hd.icon) { const c = S.project(hd.center); const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(S.camera.quaternion); this.gzDrag = { hd, c, a0: Math.atan2(ev.sy - c[1], ev.sx - c[0]), v0: g.getRot(hd.axis), sign: new THREE.Vector3(...hd.axis).dot(camDir) > 0 ? 1 : -1 }; }
+    if (hd.ring || hd.icon) {
+      const c = S.project(hd.center); const camDir = new THREE.Vector3(0, 0, -1).applyQuaternion(S.camera.quaternion);
+      // סיבוב לפי תנועה משיקית ברדיוס מינימלי — ידית קרובה למרכז לא גורמת לקפיצות של עשרות מעלות
+      let rx = ev.sx - c[0], ry = ev.sy - c[1]; let rl = Math.hypot(rx, ry); if (rl < 1) { rx = 1; ry = 0; rl = 1; }
+      this.gzDrag = { hd, c, sx: ev.sx, sy: ev.sy, tan: [-ry / rl, rx / rl], R: Math.max(rl, 110), v0: g.getRot(hd.axis), sign: new THREE.Vector3(...hd.axis).dot(camDir) > 0 ? 1 : -1 };
+    }
     else { const a = S.project(hd.a), b = S.project(hd.b); this.gzDrag = { hd, sx: ev.sx, sy: ev.sy, dx: b[0] - a[0], dy: b[1] - a[1], L: v3.len(v3.sub(hd.b, hd.a)), v0: g.kind === 'arrow' ? g.value() : [...g.t()] }; }
     return true;
   };
   P.gizmoDrag = function (ev) {
     const d = this.gzDrag, g = this.gz; if (!d || !g) return;
     if (d.hd.ring || d.hd.icon) {
-      let a = Math.atan2(ev.sy - d.c[1], ev.sx - d.c[0]) - d.a0; while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI;
+      const a = ((ev.sx - d.sx) * d.tan[0] + (ev.sy - d.sy) * d.tan[1]) / d.R;
       g.setRot(d.hd.axis, Math.round((d.v0 + d.sign * (-a * 180) / Math.PI) / 5) * 5);
     } else {
       const L2 = d.dx * d.dx + d.dy * d.dy || 1; const tt = (((ev.sx - d.sx) * d.dx + (ev.sy - d.sy) * d.dy) / L2) * d.L;

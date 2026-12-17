@@ -293,10 +293,8 @@ export function installSheet(P) {
   P.op_sheetEdit = function (opts) {
     const me = this; const b0 = me.doc.bodies.find((b) => b.id === opts.bodyId); const sh = b0 && me.sheetOf(b0);
     if (!sh) { me.toast('This part was changed after it was bent — it can not be edited as sheet metal'); return null; }
-    // אם החלק הוזז אחרי שנוצר — שומרים על ההזזה
-    const base = extrudeCS(csOf([[sh.prof.poly]]), sh.frame, 0, sh.w).boundingBox(); const cur = b0.mf.boundingBox();
-    const shift = [0, 1, 2].map((i) => cur.min[i] - base.min[i]);
-    if ([0, 1, 2].some((i) => Math.abs((cur.max[i] - cur.min[i]) - (base.max[i] - base.min[i])) > 0.01)) { me.toast('This part was rotated or changed — it can not be edited as sheet metal'); return null; }
+    if (sh.modified) { me.toast('This part has holes or cuts — edit it before adding them (Undo), or they will be lost'); return null; }
+    const shift = sh.shift; // אם החלק הוזז אחרי שנוצר — שומרים על ההזזה
     let t = sh.t, r0 = sh.r, k0 = sh.k, w = sh.w, auto = !!sh.auto;
     const L = sh.prof.L.slice(); const d = sh.prof.d.map((x) => x.slice());
     const R = () => (auto ? rAuto(t) : r0); const K = () => (auto ? kAuto(R(), t) : k0);
@@ -327,16 +325,91 @@ export function installSheet(P) {
   };
 
   // ======================= תוכניות ייצור =======================
+  // חלק פח: בודקים שהגוף עדיין חלק הפח (מותר חורים וחיתוכים — לא הגדלה, לא סיבוב)
+  const _shc = new WeakMap();
   P.sheetOf = function (b) {
     const s = b.sheet; if (!s) return null;
-    try { const v = b.mf.volume(); if (Math.abs(v - s.vol) > s.vol * 0.01) return null; return { ...s, prof: sheetProfile(s.pts, s.side, s.t, s.r, s.k) }; } catch (e) { return null; }
+    if (_shc.has(b.mf) && _shc.get(b.mf).s === s) return _shc.get(b.mf).r;
+    let r = null;
+    try {
+      const prof = sheetProfile(s.pts, s.side, s.t, s.r, s.k); const v = b.mf.volume();
+      if (v <= s.vol * 1.0005 && v >= s.vol * 0.2) {
+        const ideal = extrudeCS(csOf([[prof.poly]]), s.frame, 0, s.w).boundingBox(); const cur = b.mf.boundingBox();
+        const shift = [0, 1, 2].map((i) => cur.min[i] - ideal.min[i]);
+        const same = [0, 1, 2].every((i) => Math.abs((cur.max[i] - cur.min[i]) - (ideal.max[i] - ideal.min[i])) < 0.05);
+        if (same || v < s.vol * 0.9995) r = { ...s, prof, shift: same ? shift : [0, 0, 0], modified: v < s.vol * 0.9995 };
+      }
+    } catch (e) { r = null; }
+    _shc.set(b.mf, { s, r }); return r;
+  };
+
+  // פריסה אמיתית: ממפים כל נקודה של הגוף אל הפח השטוח (x לאורך הציר הנייטרלי, y לאורך השיחול)
+  // ולוקחים את גבול הפאה שעליה צוירו הקווים — כך יוצאים קו המתאר, חורים וחיתוכים
+  P.flatLoops = function (b, sh) {
+    const pr = sh.prof, s = sh, f = s.frame; const n = pr.d.length; const sgw = Math.sign(s.w) || 1;
+    const Xs = []; let acc = 0; for (let i = 0; i < n; i++) { Xs.push(acc); acc += pr.S[i] + (i < n - 1 ? pr.bends[i].ba : 0); }
+    const st = (i) => (i === 0 ? 0 : D2.dot(D2.sub(pr.bends[i - 1].C, pr.pts[i]), pr.d[i]));
+    const eps = Math.max(0.01, s.t * 0.01);
+    const map = (P3) => {
+      const p = [P3[0] - sh.shift[0] - f.o[0], P3[1] - sh.shift[1] - f.o[1], P3[2] - sh.shift[2] - f.o[2]];
+      const q = [p[0] * f.u[0] + p[1] * f.u[1] + p[2] * f.u[2], p[0] * f.v[0] + p[1] * f.v[1] + p[2] * f.v[2]]; const wc = p[0] * f.n[0] + p[1] * f.n[1] + p[2] * f.n[2];
+      let best = null;
+      for (let i = 0; i < n; i++) {
+        const rel = D2.sub(q, pr.pts[i]); const sv = D2.dot(rel, pr.d[i]); const o = D2.dot(rel, pr.nl[i]); const s0 = st(i);
+        if (sv < s0 - eps || sv > s0 + pr.S[i] + eps) continue;
+        const c = { x: Xs[i] + Math.min(pr.S[i], Math.max(0, sv - s0)), off: Math.abs(o) }; if (!best || c.off < best.off) best = c;
+      }
+      for (let i = 0; i < n - 1; i++) {
+        const bd = pr.bends[i]; const RA = bd.sg * s.side * s.t <= 0 ? s.r : s.r + s.t; const rel = D2.sub(q, bd.C); const rho = D2.len(rel);
+        const a1 = Math.atan2(-pr.nl[i][1] * bd.sg, -pr.nl[i][0] * bd.sg); let phi = (Math.atan2(rel[1], rel[0]) - a1) * bd.sg;
+        while (phi < -Math.PI) phi += 2 * Math.PI; while (phi > Math.PI) phi -= 2 * Math.PI;
+        if (phi < -1e-3 || phi > bd.th + 1e-3) continue;
+        const c = { x: Xs[i] + pr.S[i] + (Math.min(bd.th, Math.max(0, phi)) / bd.th) * bd.ba, off: Math.abs(rho - RA) }; if (!best || c.off < best.off) best = c;
+      }
+      return best && best.off < eps ? [best.x, wc * sgw] : null;
+    };
+    const m = b.mf.getMesh(); const np = m.numProp, vp = m.vertProperties, tv = m.triVerts; const nv = vp.length / np;
+    const fm = new Array(nv); for (let i = 0; i < nv; i++) fm[i] = map([vp[i * np], vp[i * np + 1], vp[i * np + 2]]);
+    // מיזוג קודקודים כפולים (אותו מקום) כדי שהגבול ייסגר
+    const kk = (P2) => `${Math.round(P2[0] * 200)},${Math.round(P2[1] * 200)}`; const id = new Map(); const pt = [];
+    const vid = (i) => { const k = kk(fm[i]); if (!id.has(k)) { id.set(k, pt.length); pt.push(fm[i]); } return id.get(k); };
+    const cnt = new Map();
+    for (let t = 0; t < tv.length; t += 3) {
+      const a = tv[t], c = tv[t + 1], d = tv[t + 2]; if (!fm[a] || !fm[c] || !fm[d]) continue;
+      const A = vid(a), B = vid(c), Cc = vid(d); if (A === B || B === Cc || A === Cc) continue;
+      for (const [x, y] of [[A, B], [B, Cc], [Cc, A]]) { const k = x < y ? `${x}_${y}` : `${y}_${x}`; cnt.set(k, (cnt.get(k) || 0) + 1); }
+    }
+    const adj = new Map(); const add = (x, y) => { if (!adj.has(x)) adj.set(x, []); adj.get(x).push(y); };
+    for (const [k, c] of cnt) if (c === 1) { const [x, y] = k.split('_').map(Number); add(x, y); add(y, x); }
+    const used = new Set(); const loops = [];
+    for (const s0 of adj.keys()) {
+      if (used.has(s0)) continue; const lp = [s0]; used.add(s0); let prev = -1, cur = s0;
+      for (;;) { const nx = (adj.get(cur) || []).find((v) => v !== prev && !used.has(v)); if (nx === undefined) break; used.add(nx); lp.push(nx); prev = cur; cur = nx; }
+      if (lp.length >= 3) {
+        // איחוד נקודות על אותו קו ישר
+        let P2 = lp.map((i) => pt[i]); const out = [];
+        for (let i = 0; i < P2.length; i++) { const a = P2[(i - 1 + P2.length) % P2.length], c = P2[i], d = P2[(i + 1) % P2.length]; { const u1 = D2.sub(c, a), u2 = D2.sub(d, c); if (Math.abs(D2.cross(u1, u2)) > 1e-4 * D2.len(u1) * D2.len(u2) || D2.dot(u1, u2) < 0) out.push(c); } }
+        loops.push(out.length >= 3 ? out : P2);
+      }
+    }
+    if (!loops.length) return null;
+    loops.sort((a, c) => Math.abs(polyArea(c)) - Math.abs(polyArea(a)));
+    const outer = loops[0]; const holes = loops.slice(1).filter((l) => Math.abs(polyArea(l)) > 1e-4).map((l) => {
+      const c = l.reduce((s2, p) => D2.add(s2, p), [0, 0]).map((v) => v / l.length); const rs = l.map((p) => D2.len(D2.sub(p, c))); const mr = rs.reduce((x, y) => x + y, 0) / rs.length;
+      const round = l.length >= 8 && rs.every((r2) => Math.abs(r2 - mr) < Math.max(0.05, mr * 0.04));
+      let mn = [Infinity, Infinity], mx = [-Infinity, -Infinity]; for (const p of l) { mn = [Math.min(mn[0], p[0]), Math.min(mn[1], p[1])]; mx = [Math.max(mx[0], p[0]), Math.max(mx[1], p[1])]; }
+      return { loop: l, c: round ? c : [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2], d: round ? 2 * mr : null, w: mx[0] - mn[0], h: mx[1] - mn[1] };
+    });
+    return { outer, holes };
   };
   // DXF: פח → פריסה שטוחה עם קווי כיפוף; גוף אחר → קו המתאר של הפאה השטוחה הגדולה (פלטה)
   P.dxfOf = function (b) {
     const sh = this.sheetOf(b); const E = [];
     if (sh) {
       const L = sh.prof.flatL, W = Math.abs(sh.w);
-      for (const [a, c] of [[[0, 0], [L, 0]], [[L, 0], [L, W]], [[L, W], [0, W]], [[0, W], [0, 0]]]) E.push({ t: 'line', layer: 'CUT', a, b: c });
+      const fl = sh.modified ? this.flatLoops(b, sh) : null;
+      if (fl) { for (const l of [fl.outer, ...fl.holes.map((h2) => h2.loop)]) for (let i = 0; i < l.length; i++) E.push({ t: 'line', layer: 'CUT', a: l[i], b: l[(i + 1) % l.length] }); }
+      else for (const [a, c] of [[[0, 0], [L, 0]], [[L, 0], [L, W]], [[L, W], [0, W]], [[0, W], [0, 0]]]) E.push({ t: 'line', layer: 'CUT', a, b: c });
       for (const ln of sh.prof.lines) {
         E.push({ t: 'line', layer: 'BEND', a: [ln.x, 0], b: [ln.x, W] });
         E.push({ t: 'text', layer: 'NOTES', p: [ln.x - 1.5, W * 0.1], h: Math.min(4, W / 25), rot: 90, s: `${ln.b.up ? 'UP' : 'DOWN'} ${fmt(deg(ln.b.th), 1)}° R${fmt(sh.r, 2)}` });
@@ -492,7 +565,11 @@ export function installSheet(P) {
       const F = (x, y) => (rot ? [fx + y * k2, fy + (L - x) * k2] : [fx + x * k2, fy + y * k2]);
       const ctr = F(L / 2, flatW / 2);
       pdf.color(INK).text(`FLAT PATTERN   SCALE ${scaleTxt(sc2).replace(':', ' : ')}`, 360, 470, HEAD, { align: 'c' });
-      pdf.lw(1).color(INK).poly([F(0, 0), F(L, 0), F(L, flatW), F(0, flatW)], true);
+      const fl = sh.modified ? this.flatLoops(b, sh) : null;
+      if (fl) {
+        pdf.lw(1).color(INK).poly(fl.outer.map((p2) => F(p2[0], p2[1])), true);
+        fl.holes.forEach((h2, hi) => { pdf.lw(0.8).poly(h2.loop.map((p2) => F(p2[0], p2[1])), true); const c2 = F(h2.c[0], h2.c[1]); const rr = h2.d ? (h2.d / 2) * k2 : Math.max(h2.w, h2.h) * k2 / 2; pdf.text(String(hi + 1), c2[0] + rr + 2, c2[1] + rr + 1, 8); });
+      } else pdf.lw(1).color(INK).poly([F(0, 0), F(L, 0), F(L, flatW), F(0, flatW)], true);
       pdf.lw(0.5).dash([8, 3, 2, 3]); for (const ln of pr.lines) pdf.line(F(ln.x, 0), F(ln.x, flatW)); pdf.dash(null);
       for (const ln of pr.lines) { const m = F(ln.x, flatW / 2); pdf.color(INK).text(`${ln.b.up ? 'UP' : 'DOWN'} ${fmt(deg(ln.b.th), 1)}° R${fmt(sh.r, 2)}`, m[0] + (rot ? 0 : -4), m[1] + (rot ? 4 : 0), 9, { rot: rot ? 0 : 90, align: 'c' }); }
       dimOut(F(0, 0), F(L, 0), 20, fmt(L, 2), ctr); dimOut(F(0, 0), F(0, flatW), 20, fmt(flatW, 2), ctr);
@@ -503,6 +580,15 @@ export function installSheet(P) {
       const rowsN = pr.lines.length; pdf.lw(0.5).color(INK).rect(bx, top - 20 - rowsN * 18, tw2, 20 + rowsN * 18).line([bx, top - 20], [bx + tw2, top - 20]);
       hdr.forEach((s2, i2) => pdf.text(s2, bx + cols[i2] + 8, top - 14, 10));
       pr.lines.forEach((ln, i2) => { const y = top - 34 - i2 * 18; [String(i2 + 1), `${fmt(deg(ln.b.th), 1)}°`, ln.b.up ? 'UP' : 'DOWN', `R${fmt(sh.r, 2)}`, `${fmt(ln.b.ba, 3)}`].forEach((s2, j2) => pdf.text(s2, bx + cols[j2] + 8, y, 10.5)); });
+      // טבלת חורים / חיתוכים: מיקום מהפינה השמאלית-תחתונה של הפריסה (לפני סיבוב)
+      if (fl && fl.holes.length) {
+        const hy = top - 20 - rowsN * 18 - 34; const hn = Math.min(fl.holes.length, 12);
+        pdf.color(INK).text('HOLE TABLE   (X, Y from flat corner 0,0)', bx + tw2 / 2, hy + 8, HEAD, { align: 'c' });
+        const hc = [0, 40, 140, 240]; pdf.lw(0.5).rect(bx, hy - 20 - hn * 18, tw2, 20 + hn * 18).line([bx, hy - 20], [bx + tw2, hy - 20]);
+        ['#', 'X', 'Y', 'SIZE'].forEach((s2, i2) => pdf.text(s2, bx + hc[i2] + 8, hy - 14, 10));
+        fl.holes.slice(0, hn).forEach((h2, i2) => { const y = hy - 34 - i2 * 18; [String(i2 + 1), fmt(h2.c[0], 2), fmt(h2.c[1], 2), h2.d ? `Ø${fmt(h2.d, 2)}` : `${fmt(h2.w, 2)} x ${fmt(h2.h, 2)}`].forEach((s2, j2) => pdf.text(s2, bx + hc[j2] + 8, y, 10.5)); });
+        if (fl.holes.length > hn) pdf.text(`+ ${fl.holes.length - hn} more (see DXF)`, bx, hy - 34 - hn * 18, 10);
+      }
       if (iso) pdf.image(iso.jpeg, iso.w, iso.h, 740, 470, 420, 280);
       return;
     }
