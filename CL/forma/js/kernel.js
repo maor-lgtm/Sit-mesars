@@ -72,9 +72,11 @@ export function sketchRegions(sk) {
   for (const c of sk.curves) {
     if (c.cons) continue;
     const pts = curvePts(c);
-    for (let i = 0; i + 1 < pts.length; i++) { segs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]); scale = Math.max(scale, Math.abs(pts[i][0]), Math.abs(pts[i][1])); }
+    for (let i = 0; i + 1 < pts.length; i++) segs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
   }
   if (segs.length < 2) return [];
+  // סבולות לפי גודל השרטוט (לא המרחק מהראשית) — אחרת עיגולים קטנים רחוק מהראשית מתמזגים
+  { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, am = 0; for (const s of segs) { x0 = Math.min(x0, s[0], s[2]); x1 = Math.max(x1, s[0], s[2]); y0 = Math.min(y0, s[1], s[3]); y1 = Math.max(y1, s[1], s[3]); am = Math.max(am, Math.abs(s[0]), Math.abs(s[1]), Math.abs(s[2]), Math.abs(s[3])); } scale = Math.max(1, x1 - x0, y1 - y0) + 1e-3 * am; }
   const tol = 1e-7 * scale + 1e-9, q = 1e-5 * scale;
   const cuts = segs.map(() => [0, 1]);
   // חלוקה בנקודות חיתוך

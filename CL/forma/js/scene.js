@@ -216,7 +216,7 @@ export class Scene3D {
     const info = analyzeFaces(pos, tris);
     const nt = tris.length / 3; const P = new Float32Array(nt * 9), N = new Float32Array(nt * 9); const vn = new Map();
     for (let t = 0; t < nt; t++) { const f = info.triFace[t]; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; const key = vi * 100000 + f; let a = vn.get(key); if (!a) { a = [0, 0, 0]; vn.set(key, a); } const n = info.triN[t], w = info.triA[t]; a[0] += n[0] * w; a[1] += n[1] * w; a[2] += n[2] * w; } }
-    for (let t = 0; t < nt; t++) { const f = info.triFace[t]; const planar = info.faces[f].planar; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; P.set([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]], t * 9 + k * 3); N.set(planar ? info.triN[t] : v3.norm(vn.get(vi * 100000 + f)), t * 9 + k * 3); } }
+    for (let t = 0; t < nt; t++) { const f = info.triFace[t]; const planar = info.faces[f].planar; for (let k = 0; k < 3; k++) { const vi = tris[t * 3 + k]; P.set([pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]], t * 9 + k * 3); N.set(planar ? info.faces[f].normal : v3.norm(vn.get(vi * 100000 + f)), t * 9 + k * 3); } }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(N, 3)); geo.computeBoundingBox(); geo.computeBoundingSphere();
     const mat = this.bodyMaterial(b);
     if (!b.ghost) this.applyMode(mat);

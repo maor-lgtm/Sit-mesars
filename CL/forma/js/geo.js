@@ -257,13 +257,18 @@ export function analyzeFaces(pos, tris) {
     const key = ek(a, b); let arr = edgeMap.get(key); if (!arr) { arr = []; edgeMap.set(key, arr); } arr.push(t);
   }
   // שלב 1: קבוצות מישוריות
-  let scale = 0; for (let i = 0; i < pos.length; i++) scale = Math.max(scale, Math.abs(pos[i]));
-  const dtol = 1e-5 * (scale + 1);
+  // גודל המודל (לא המרחק מהראשית) קובע מה נחשב משולש מנוון; המרחק מהראשית מוסיף רק לסבולת הדיוק
+  let scale = 0, absMax = 0; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < pos.length; i++) { const k = i % 3, v = pos[i]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; absMax = Math.max(absMax, Math.abs(v)); }
+  if (pos.length) scale = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const dtol = 1e-5 * (scale + 1) + 4e-7 * absMax;
   const atol = 1e-6 * (scale * scale + 1);
   const deg = new Uint8Array(nt); for (let t = 0; t < nt; t++) deg[t] = triA[t] < atol ? 1 : 0;
   const g1 = new Int32Array(nt).fill(-1); let ng = 0;
   const neighbors = (t) => { const o = []; for (let k = 0; k < 3; k++) { const arr = edgeMap.get(ek(tris[t * 3 + k], tris[t * 3 + (k + 1) % 3])); if (arr) for (const u of arr) if (u !== t) o.push(u); } return o; };
   const seedN = [];
+  // כל קודקודי המשולש u על המישור של משולש הזרע t (לא השוואת d — רגישה לטעות בנורמל כשרחוק מהראשית)
+  const onPlane = (u, t) => { const n = triN[t]; for (let k = 0; k < 3; k++) { const i = tris[u * 3 + k]; if (Math.abs(n[0] * pos[i * 3] + n[1] * pos[i * 3 + 1] + n[2] * pos[i * 3 + 2] - triD[t]) > dtol) return false; } return true; };
   const order = [...Array(nt).keys()].sort((a, b) => deg[a] - deg[b]);
   for (const t of order) {
     if (g1[t] >= 0) continue;
@@ -271,7 +276,7 @@ export function analyzeFaces(pos, tris) {
     while (st.length) {
       const x = st.pop();
       if (deg[t]) break;
-      for (const u of neighbors(x)) if (g1[u] < 0 && !deg[u] && v3.dot(triN[u], triN[t]) > 0.99999 && Math.abs(triD[u] - triD[t]) < dtol) { g1[u] = ng; st.push(u); }
+      for (const u of neighbors(x)) if (g1[u] < 0 && !deg[u] && v3.dot(triN[u], triN[t]) > 0.99999 && onPlane(u, t)) { g1[u] = ng; st.push(u); }
     }
     ng++;
   }
