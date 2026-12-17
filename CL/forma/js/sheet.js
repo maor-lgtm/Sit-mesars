@@ -568,12 +568,32 @@ export function installSheet(P) {
       const fl = sh.modified ? this.flatLoops(b, sh) : null;
       if (fl) {
         pdf.lw(1).color(INK).poly(fl.outer.map((p2) => F(p2[0], p2[1])), true);
-        fl.holes.forEach((h2, hi) => { pdf.lw(0.8).poly(h2.loop.map((p2) => F(p2[0], p2[1])), true); const c2 = F(h2.c[0], h2.c[1]); const rr = h2.d ? (h2.d / 2) * k2 : Math.max(h2.w, h2.h) * k2 / 2; pdf.text(String(hi + 1), c2[0] + rr + 2, c2[1] + rr + 1, 8); });
+        fl.holes.forEach((h2, hi) => {
+          pdf.lw(0.8).color(INK).poly(h2.loop.map((p2) => F(p2[0], p2[1])), true);
+          const c2 = F(h2.c[0], h2.c[1]); const rr = h2.d ? (h2.d / 2) * k2 : (Math.max(h2.w, h2.h) * k2) / 2;
+          // סימון מרכז (צלב קו-נקודה) + תווית קוטר/מידה
+          const e = rr + 4; pdf.lw(0.3).dash([4, 1.5, 1, 1.5]).line([c2[0] - e, c2[1]], [c2[0] + e, c2[1]]).line([c2[0], c2[1] - e], [c2[0], c2[1] + e]).dash(null);
+          const lbl = `${hi + 1}: ${h2.d ? `Ø${fmt(h2.d, 2)}` : `${fmt(rot ? h2.h : h2.w, 2)} x ${fmt(rot ? h2.w : h2.h, 2)}`}`;
+          const a45 = [c2[0] + rr * 0.72, c2[1] + rr * 0.72], tip = [a45[0] + 10, a45[1] + 10];
+          pdf.lw(0.4).line(a45, tip).line(tip, [tip[0] + Pdf.tw(lbl, 9) + 3, tip[1]]); pdf.text(lbl, tip[0] + 1.5, tip[1] + 2, 9);
+        });
       } else pdf.lw(1).color(INK).poly([F(0, 0), F(L, 0), F(L, flatW), F(0, flatW)], true);
       pdf.lw(0.5).dash([8, 3, 2, 3]); for (const ln of pr.lines) pdf.line(F(ln.x, 0), F(ln.x, flatW)); pdf.dash(null);
       for (const ln of pr.lines) { const m = F(ln.x, flatW / 2); pdf.color(INK).text(`${ln.b.up ? 'UP' : 'DOWN'} ${fmt(deg(ln.b.th), 1)}° R${fmt(sh.r, 2)}`, m[0] + (rot ? 0 : -4), m[1] + (rot ? 4 : 0), 9, { rot: rot ? 0 : 90, align: 'c' }); }
-      dimOut(F(0, 0), F(L, 0), 20, fmt(L, 2), ctr); dimOut(F(0, 0), F(0, flatW), 20, fmt(flatW, 2), ctr);
+      const nHx = fl && fl.holes.length ? Math.min(6, new Set(fl.holes.map((h2) => h2.c[0].toFixed(1))).size) : 0;
+      dimOut(F(0, 0), F(L, 0), 20 + nHx * 17, fmt(L, 2), ctr); dimOut(F(0, 0), F(0, flatW), 20, fmt(flatW, 2), ctr);
       let lvl = 0; for (const ln of pr.lines) { lvl++; dimOut(F(0, flatW), F(ln.x, flatW), 18 + lvl * 17, fmt(ln.x, 2), ctr); }
+      // מידות מיקום לחורים: X מהקצה (0) לאורך הצלע התחתונה, Y מהצלע התחתונה לאורך הצלע הימנית — כל ערך פעם אחת
+      if (fl && fl.holes.length) {
+        const uniq = (arr) => { const out = []; for (const v of arr.sort((a, c) => a - c)) if (!out.some((u) => Math.abs(u - v) < 0.05)) out.push(v); return out; };
+        const xs = uniq(fl.holes.map((h2) => h2.c[0])).slice(0, 6), ys = uniq(fl.holes.map((h2) => h2.c[1])).slice(0, 6);
+        xs.forEach((x, i) => { dimOut(F(0, 0), F(x, 0), 20 + i * 17, fmt(x, 2), ctr); });
+        ys.forEach((y, i) => { dimOut(F(L, 0), F(L, y), 20 + i * 17, fmt(y, 2), ctr); });
+        // קווי עזר דקים ממרכז החור אל הצלע שממנה נמדד
+        pdf.lw(0.25).color([90, 90, 90]).dash([2, 2]);
+        for (const h2 of fl.holes) { pdf.line(F(h2.c[0], h2.c[1]), F(h2.c[0], 0)); pdf.line(F(h2.c[0], h2.c[1]), F(L, h2.c[1])); }
+        pdf.dash(null).color(INK);
+      }
       // ---- טבלת כיפופים ----
       const bx = 740, top = 430, tw2 = 410; pdf.color(INK).text('BEND TABLE', bx + tw2 / 2, top + 8, HEAD, { align: 'c' });
       const cols = [0, 40, 120, 210, 300]; const hdr = ['#', 'ANGLE', 'DIRECTION', 'RADIUS', 'ALLOWANCE'];
