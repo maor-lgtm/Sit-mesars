@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Google_Drive__create_file",
+      "mcp__Google_Drive__search_files"
+    ]
+  }
+}
