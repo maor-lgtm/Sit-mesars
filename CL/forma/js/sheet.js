@@ -479,7 +479,7 @@ export function installSheet(P) {
   P.mfgSettings = function () {
     let g = {}; try { g = JSON.parse(localStorage.getItem('forma-mfg') || '{}'); } catch (e) {}
     const d = this.doc.mfg || {};
-    return { project: d.project ?? this.doc.name ?? '', assembly: d.assembly ?? '', architect: d.architect ?? g.architect ?? '', color: d.color ?? '', mat: d.mat ?? g.mat ?? 0, notes: g.notes ?? DEF_NOTES, prefix: d.prefix ?? g.prefix ?? 'P', step: g.step ?? true };
+    return { project: d.project ?? this.doc.name ?? '', assembly: d.assembly ?? '', architect: d.architect ?? g.architect ?? '', color: d.color ?? '', mat: d.mat ?? g.mat ?? 0, notes: g.notes ?? DEF_NOTES, prefix: d.prefix ?? g.prefix ?? 'P', stepMode: g.stepMode ?? (g.step === false ? 'none' : 'model') };
   };
   // שם גנרי לכל חלק שעוד אין לו: P-01, P-02 ...
   P.ensurePartNames = function (list, prefix) {
@@ -648,16 +648,19 @@ export function installSheet(P) {
         const plus = el('button', { cls: 'mfgq', onclick: () => { r.qty.value = (+r.qty.value || 0) + 1; } }, '+');
         table.append(el('div', { cls: 'mfgrow' }, el('span', { cls: 'mfgi' }, String(i + 1)), r.name, el('span', { cls: 'mfgqty' }, minus, r.qty, plus), el('span', { cls: 'mfgb' }, r.b.name || '')));
       });
-      const stepCb = el('input', { type: 'checkbox' }); stepCb.checked = S.step !== false;
-      const stepRow = el('label', { cls: 'mfgcheck' }, stepCb, el('span', {}, 'Also export a STEP file for each part (3D)'));
+      // STEP: קובץ אחד של כל המודל (ברירת מחדל), קובץ לכל חלק, שניהם, או בלי
+      let stepMode = S.stepMode || 'model';
+      const STEPS = [['model', 'One file — full model'], ['parts', 'One file per part'], ['both', 'Both'], ['none', 'No STEP']];
+      const stepBtns = STEPS.map(([k, lbl]) => { const b = el('button', { cls: 'mfgchip' + (k === stepMode ? ' on' : ''), onclick: () => { stepMode = k; stepBtns.forEach((x, i) => x.classList.toggle('on', STEPS[i][0] === k)); } }, lbl); return b; });
+      const stepRow = el('div', { cls: 'mfgstep' }, el('span', {}, 'STEP (3D)'), el('div', { cls: 'mfgchips' }, ...stepBtns));
       const regen = el('button', { cls: 'mfglink', onclick: () => { rows.forEach((r, i) => { r.name.value = `${f.prefix.value || 'P'}-${String(i + 1).padStart(2, '0')}`; }); } }, 'Rename all with prefix');
       const close = (ok) => {
         wrap.remove(); if (!ok) return res(null);
         const d = { project: f.project.value, assembly: f.assembly.value, architect: f.architect.value, color: f.color.value, mat: +mat.value, prefix: f.prefix.value || 'P' };
-        this.doc.mfg = d; try { localStorage.setItem('forma-mfg', JSON.stringify({ architect: d.architect, mat: d.mat, notes: notes.value, prefix: d.prefix, step: stepCb.checked })); } catch (e) {}
+        this.doc.mfg = d; try { localStorage.setItem('forma-mfg', JSON.stringify({ architect: d.architect, mat: d.mat, notes: notes.value, prefix: d.prefix, stepMode })); } catch (e) {}
         rows.forEach((r, i) => { r.b.part = { name: r.name.value.trim() || `${d.prefix}-${String(i + 1).padStart(2, '0')}`, qty: Math.max(1, Math.round(+r.qty.value || 1)) }; });
         this.scheduleSave && this.scheduleSave();
-        res({ ...d, notes: notes.value, step: stepCb.checked });
+        res({ ...d, notes: notes.value, stepMode });
       };
       box.append(
         el('div', { cls: 'mfghead' }, el('b', {}, 'Drawings: PDF + DXF + STEP'), el('span', {}, `${list.length} part${list.length > 1 ? 's' : ''} · A3 · MOGLI sheet`)),
@@ -683,7 +686,9 @@ export function installSheet(P) {
     const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '_');
     const files = [new File([pdf.bytes()], safe(S.project || this.doc.name) + ' - drawings.pdf', { type: 'application/pdf' })];
     for (const b of list) { const d = this.dxfOf(b); if (d) files.push(new File([d.text], safe(b.part.name) + (b.part.qty > 1 ? ` x${b.part.qty}` : '') + '.dxf', { type: 'application/dxf' })); }
-    if (S.step !== false) files.push(...this.stepFiles(list));
+    const sm = S.stepMode || 'model';
+    if (sm === 'model' || sm === 'both') { const f = this.modelStepFile(list, safe(S.project || this.doc.name || 'Forma')); if (f) files.push(f); }
+    if (sm === 'parts' || sm === 'both') files.push(...this.stepFiles(list));
     this._lastMfg = files;
     await this.saveFiles(files);
     this.toast(`Exported ${files.length} files`, 2200);
@@ -693,12 +698,28 @@ export function installSheet(P) {
   P.stepFiles = function (list) {
     const out = [];
     for (const b of list) {
-      try { const r = toSTEP([b], b.part.name); out.push(new File([r.blob], safeName(b.part.name) + (b.part.qty > 1 ? ` x${b.part.qty}` : '') + '.step', { type: 'model/step' })); }
+      try { const r = toSTEP([{ mf: b.mf, name: b.part.name }], b.part.name); out.push(new File([r.blob], safeName(b.part.name) + (b.part.qty > 1 ? ` x${b.part.qty}` : '') + '.step', { type: 'model/step' })); }
       catch (e) { console.error(e); this.toast('STEP failed for ' + b.part.name); }
     }
     return out;
   };
-  // כפתור STEP: כל חלק נבחר (או כל החלקים) לקובץ משלו
+  // קובץ STEP אחד של כל המודל — כל גוף כ-solid נפרד בשם החלק
+  P.modelStepFile = function (list, name) {
+    try { const r = toSTEP(list.map((b) => ({ mf: b.mf, name: (b.part && b.part.name) || b.name })), name); return new File([r.blob], name + '.step', { type: 'model/step' }); }
+    catch (e) { console.error(e); this.toast('STEP export failed'); return null; }
+  };
+  // כפתור STEP: קובץ אחד רגיל של החלקים הנבחרים (או כל המודל)
+  P.exportModelSTEP = async function () {
+    const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
+    const list = this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));
+    if (!list.length) { this.toast('Nothing to export'); return; }
+    this.ensurePartNames(list, this.mfgSettings().prefix); this.scheduleSave && this.scheduleSave();
+    const nm = safeName(list.length === 1 ? list[0].part.name : (this.doc.mfg?.project || this.doc.name || 'Forma'));
+    const f = this.modelStepFile(list, nm); if (!f) return;
+    this._lastStep = [f]; await this.saveFiles([f]);
+    this.toast('Exported STEP', 2200);
+  };
+  // קובץ STEP נפרד לכל חלק (מתפריט הייצוא)
   P.exportPartsSTEP = async function () {
     const ids = new Set(this.sel.filter((s) => s.bodyId).map((s) => s.bodyId));
     const list = this.doc.bodies.filter((b) => !b.hidden && (!ids.size || ids.has(b.id)));

@@ -304,3 +304,8 @@ svg { display: block; }
 @media (max-width: 520px) { .mfggrid { grid-template-columns: 1fr; } .mfgrow { grid-template-columns: 22px 1fr 120px; } .mfgb { display: none; } }
 .mfgcheck { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #1b1c20; }
 .mfgcheck input { width: 20px; height: 20px; accent-color: #3d6bff; }
+.mfgstep { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; color: #1b1c20; }
+.mfgstep > span { font-weight: 600; }
+.mfgchips { display: flex; gap: 6px; flex-wrap: wrap; }
+.mfgchip { border: 1px solid #d5d8e0; background: #f4f5f8; color: #1b1c20; border-radius: 16px; padding: 6px 12px; font-size: 13px; }
+.mfgchip.on { background: #3d6bff; border-color: #3d6bff; color: #fff; }

@@ -455,7 +455,7 @@ class App {
     if (only('body')) { B('copy', 'Duplicate', () => this.duplicateBodies()); B('eyeOff', 'Hide', () => this.hideSel()); }
     if (only('body') && this.sel.length === 1) { const sb = this.doc.bodies.find((x) => x.id === this.sel[0].bodyId); if (sb && this.sheetOf(sb) && !this.sheetOf(sb).modified) B('sheet', 'Edit Sheet', () => this.startOp('sheetEdit', { bodyId: sb.id }), 'primary'); }
     if (only('body') || only('face')) B('export', 'Drawings', () => this.exportMfg());
-    if (only('body') || only('face')) B('export', 'STEP', () => this.exportPartsSTEP());
+    if (only('body') || only('face')) B('export', 'STEP', () => this.exportModelSTEP());
     if (only('curve') && this.sel.every((s) => this.sk(s.skId)?.curves.find((c) => c.id === s.cid)?.t === 'line')) B('sheet', 'Sheet Metal', () => this.startOp('sheet'));
     if (only('curve') || only('region') || (only('face') && this.sel.every((s) => s.planar))) B('offset', 'Offset Edge', () => this.startOp('offset'));
     if (only('curve') && this.sel.length === 1) B('look', 'Look at', () => this.lookAtSel());
