@@ -36,6 +36,14 @@ svg { display: block; }
 .pmore { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 10px; background: rgba(255,255,255,.85); display: flex; align-items: center; justify-content: center; }
 .pmore svg { width: 20px; }
 #home footer { max-width: 1200px; margin: 30px auto 0; color: var(--ink2); font-size: 12px; }
+#home .hact { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+#home h1.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.crumb { font: inherit; letter-spacing: inherit; color: var(--accent); background: none; padding: 0; }
+.crumb.here { color: inherit; cursor: default; }
+.csep { color: var(--ink2); font-weight: 400; }
+.pfolder .pthumb { color: #e0a526; background: linear-gradient(160deg, #fff8e8, #fbecc6); }
+.pfolder .pthumb svg { width: 64px; height: 64px; fill: rgba(240, 180, 50, .18); }
+.pempty { max-width: 1200px; margin: 22px auto 0; color: var(--ink2); font-size: 15px; }
 
 /* ---------- סביבת העבודה ---------- */
 #ws { position: fixed; inset: 0; }

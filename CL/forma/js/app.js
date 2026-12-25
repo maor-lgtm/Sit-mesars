@@ -58,6 +58,7 @@ class App {
     await initKernel();
     this.buildShell();
     document.getElementById('splash')?.remove();
+    try { this.homeFolder = localStorage.getItem('forma-folder') || null; } catch (e) { this.homeFolder = null; }
     this.showHome();
     this.checkUpdate();
   }
@@ -233,26 +234,87 @@ class App {
 
   // ======================= פרויקטים =======================
   async listProjects() { return (await store.get('list')) || []; }
-  async showHome() {
+  async showHome(folderId) {
     if (this.doc) { await this.saveNow(true); }
     this.cancelOp(); this.endDraw(); this.doc = null;
     this.ws.style.display = 'none'; this.homeEl.style.display = '';
-    const list = (await this.listProjects()).sort((a, b) => b.updated - a.updated);
+    const folders = await this.listFolders();
+    if (folderId !== undefined) this.homeFolder = folderId;
+    if (this.homeFolder && !folders.some((f) => f.id === this.homeFolder)) this.homeFolder = null;
+    const cur = this.homeFolder || null;
+    try { localStorage.setItem('forma-folder', cur || ''); } catch (e) { /* */ }
+    const all = await this.listProjects();
+    const list = all.filter((p) => (p.folder || null) === cur).sort((a, b) => b.updated - a.updated);
+    const subs = folders.filter((f) => (f.parent || null) === cur).sort((a, b) => a.name.localeCompare(b.name));
+    // כמה עיצובים בתיקייה, כולל תתי-תיקיות
+    const inside = (fid) => { let n = all.filter((p) => p.folder === fid).length; for (const f of folders) if (f.parent === fid) n += inside(f.id); return n; };
     const el = this.homeEl; el.innerHTML = '';
     const grid = h('div', { cls: 'pgrid' },
       h('button', { cls: 'pcard new', onclick: () => this.newProject() }, h('div', { cls: 'pthumb', html: I.plus }), h('div', { cls: 'pname' }, 'New design')),
+      ...subs.map((f) => { const n = inside(f.id); return h('div', { cls: 'pcard pfolder', onclick: () => this.showHome(f.id) },
+        h('div', { cls: 'pthumb', html: I.folder }),
+        h('div', { cls: 'pmeta' }, h('div', { cls: 'pname' }, f.name), h('div', { cls: 'pdate' }, n === 1 ? '1 design' : `${n} designs`)),
+        h('button', { cls: 'pmore', html: I.more, onclick: (e) => { e.stopPropagation(); this.folderMenu(f, e.currentTarget); } })); }),
       ...list.map((p) => h('div', { cls: 'pcard', onclick: () => this.openProject(p.id) },
         h('div', { cls: 'pthumb' }, p.thumb ? h('img', { src: p.thumb }) : h('span', { html: I.body })),
         h('div', { cls: 'pmeta' }, h('div', { cls: 'pname' }, p.name), h('div', { cls: 'pdate' }, new Date(p.updated).toLocaleString())),
         h('button', { cls: 'pmore', html: I.more, onclick: (e) => { e.stopPropagation(); this.projectMenu(p, e.currentTarget); } }))));
+    // שביל: Your designs › תיקייה › תת-תיקייה
+    const path = []; for (let f = folders.find((x) => x.id === cur); f; f = folders.find((x) => x.id === f.parent)) path.unshift(f);
+    const crumbs = h('h1', { cls: 'crumbs' }, h('button', { cls: path.length ? 'crumb' : 'crumb here', onclick: () => path.length && this.showHome(null) }, 'Your designs'),
+      ...path.flatMap((f, k) => [h('span', { cls: 'csep' }, '›'), h('button', { cls: k === path.length - 1 ? 'crumb here' : 'crumb', onclick: () => k < path.length - 1 && this.showHome(f.id) }, f.name)]));
     el.append(
       h('header', {}, h('div', { cls: 'brand' }, h('span', { cls: 'logo', html: I.logo }), h('b', {}, 'Forma')),
-        h('div', { cls: 'hact' }, h('button', { cls: 'btn ghost', onclick: () => this.importAny(true) }, h('span', { html: I.import }), 'Open / Import'))),
-      h('h1', {}, 'Your designs'), grid, h('footer', {}, `Forma v${VERSION}`));
+        h('div', { cls: 'hact' },
+          h('button', { cls: 'btn ghost', onclick: () => this.newFolder() }, h('span', { html: I.folderPlus }), 'New folder'),
+          h('button', { cls: 'btn ghost', onclick: () => this.importAny(true) }, h('span', { html: I.import }), 'Open / Import'))),
+      crumbs, grid,
+      ...(!list.length && !subs.length && cur ? [h('div', { cls: 'pempty' }, 'This folder is empty. Tap “New design”, or move designs here from their ⋯ menu.')] : []),
+      h('footer', {}, `Forma v${VERSION}`));
+  }
+  // ======================= תיקיות =======================
+  async listFolders() { return (await store.get('folders')) || []; }
+  async newFolder() {
+    const n = (prompt('Folder name', 'New folder') || '').trim(); if (!n) return;
+    const F = await this.listFolders(); const f = { id: 'f' + Date.now().toString(36), name: n, parent: this.homeFolder || null };
+    F.push(f); await store.set('folders', F); this.showHome();
+  }
+  folderMenu(f, anchor) {
+    this.menu(anchor, [
+      { icon: 'folder', label: 'Open', fn: () => this.showHome(f.id) },
+      { label: 'Rename', fn: async () => { const n = (prompt('Folder name', f.name) || '').trim(); if (!n) return; const F = await this.listFolders(); F.find((x) => x.id === f.id).name = n; await store.set('folders', F); this.showHome(); } },
+      { label: 'Move to…', fn: () => this.moveMenu({ folder: f }, anchor) },
+      { label: 'Delete folder', danger: true, fn: async () => {
+        // העיצובים ותתי-התיקיות עוברים לתיקייה שמעליה — שום עיצוב לא נמחק
+        if (!confirm(`Delete folder "${f.name}"?\nThe designs inside are kept and move up one level.`)) return;
+        const F = await this.listFolders(); for (const x of F) if (x.parent === f.id) x.parent = f.parent || null;
+        await store.set('folders', F.filter((x) => x.id !== f.id));
+        const L = await this.listProjects(); for (const p of L) if (p.folder === f.id) p.folder = f.parent || null; await store.set('list', L);
+        this.showHome();
+      } },
+    ]);
+  }
+  // העברה לתיקייה: עיצוב ({p}) או תיקייה ({folder})
+  async moveMenu(what, anchor) {
+    const F = await this.listFolders();
+    const banned = new Set(); if (what.folder) { banned.add(what.folder.id); let ch = true; while (ch) { ch = false; for (const x of F) if (!banned.has(x.id) && banned.has(x.parent)) { banned.add(x.id); ch = true; } } }
+    const curAt = what.p ? (what.p.folder || null) : (what.folder.parent || null);
+    const depth = (f) => { let d = 0; for (let x = f; x && x.parent; x = F.find((y) => y.id === x.parent)) d++; return d; };
+    const order = []; const walk = (pid) => { for (const f of F.filter((x) => (x.parent || null) === pid).sort((a, b) => a.name.localeCompare(b.name))) { order.push(f); walk(f.id); } }; walk(null);
+    const go = async (fid) => {
+      if (what.p) { const L = await this.listProjects(); const e = L.find((x) => x.id === what.p.id); if (e) e.folder = fid; await store.set('list', L); }
+      else { const F2 = await this.listFolders(); const e = F2.find((x) => x.id === what.folder.id); if (e) e.parent = fid; await store.set('folders', F2); }
+      this.showHome(); this.toast(fid ? 'Moved to ' + F.find((x) => x.id === fid).name : 'Moved to Your designs', 1600);
+    };
+    const items = [{ icon: 'home', label: 'Your designs' + (curAt === null ? '  ✓' : ''), fn: () => go(null) }];
+    for (const f of order) if (!banned.has(f.id)) items.push({ icon: 'folder', label: '\u2003'.repeat(depth(f)) + f.name + (curAt === f.id ? '  ✓' : ''), fn: () => go(f.id) });
+    items.push({ sep: true }, { icon: 'folderPlus', label: 'New folder…', fn: async () => { const n = (prompt('Folder name', 'New folder') || '').trim(); if (!n) return; const F2 = await this.listFolders(); const nf = { id: 'f' + Date.now().toString(36), name: n, parent: this.homeFolder || null }; F2.push(nf); await store.set('folders', F2); go(nf.id); } });
+    this.menu(anchor, items);
   }
   projectMenu(p, anchor) {
     this.menu(anchor, [
       { label: 'Rename', fn: async () => { const n = prompt('Name', p.name); if (!n) return; const doc = await store.get('p:' + p.id); doc.name = n; await store.set('p:' + p.id, doc); const L = await this.listProjects(); L.find((x) => x.id === p.id).name = n; await store.set('list', L); this.showHome(); } },
+      { icon: 'folder', label: 'Move to folder…', fn: () => this.moveMenu({ p }, anchor) },
       { label: 'Duplicate', fn: async () => { const doc = await store.get('p:' + p.id); const id = 'd' + Date.now().toString(36); doc.id = id; doc.name = p.name + ' copy'; await store.set('p:' + id, doc); const L = await this.listProjects(); L.push({ ...p, id, name: doc.name, updated: Date.now() }); await store.set('list', L); this.showHome(); } },
       { label: 'Delete', danger: true, fn: async () => { if (!confirm(`Delete "${p.name}"?`)) return; await store.del('p:' + p.id); await store.set('list', (await this.listProjects()).filter((x) => x.id !== p.id)); this.showHome(); } },
     ]);
@@ -290,7 +352,7 @@ class App {
     clearTimeout(this._sv); if (!this.doc) return;
     const j = this.toJSON(); await store.set('p:' + j.id, j);
     const list = await this.listProjects(); let e = list.find((p) => p.id === j.id);
-    if (!e) { e = { id: j.id }; list.push(e); }
+    if (!e) { e = { id: j.id, folder: this.homeFolder || null }; list.push(e); }
     e.name = j.name; e.updated = Date.now();
     if (thumb || !e.thumb || !this._thumbT || Date.now() - this._thumbT > 15000) { try { e.thumb = this.scene.thumbnail(360, 240, this.modelBox()); this._thumbT = Date.now(); } catch (er) { /* */ } }
     await store.set('list', list);
