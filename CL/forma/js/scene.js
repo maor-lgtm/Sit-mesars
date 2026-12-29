@@ -37,7 +37,7 @@ export class Scene3D {
     this.fillLight = fill;
     for (const L of [key, fill]) { L.target.position.set(0, 0, -1); this.camera.add(L.target); }
     this.groups = {};
-    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo', 'section']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
+    for (const g of ['grid', 'bodies', 'sketches', 'preview', 'hl', 'dims', 'draft', 'gizmo', 'section', 'centers']) { this.groups[g] = new THREE.Group(); this.scene.add(this.groups[g]); }
     this.lineMats = new Set(); this.labels = new Map(); this.handlers = {}; this.pointers = new Map();
     this.bodyViews = new Map(); this.sketchViews = new Map();
     this.needs = true; this.gridOn = true;

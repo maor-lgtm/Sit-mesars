@@ -1011,7 +1011,7 @@ export function installOps(P) {
   };
   P.measureText = function (P2) {
     const pt = (it) => it.point || (it.edge && it.edge.kind === 'line' ? v3.mul(v3.add(it.edge.a, it.edge.b), 0.5) : it.edge ? it.edge.c : null);
-    if (P2.length === 1) return '';
+    if (P2.length === 1) { const e = P2[0].edge; return e && e.kind === 'arc' ? (e.sweep > 6.28 ? `Ø ${fmt(2 * e.r, 3)} mm` : `R ${fmt(e.r, 3)} mm`) + ' · next tap: distance from center' : ''; }
     const [a, b] = P2;
     if (a.kind === 'face' && b.kind === 'face' && a.planar && b.planar && Math.abs(v3.dot(a.normal, b.normal)) > 0.9999) return `Distance ${fmt(Math.abs(v3.dot(v3.sub(b.point, a.point), a.normal)), 3)} mm`;
     if (a.kind === 'edge' && b.kind === 'edge' && a.edge.kind === 'line' && b.edge.kind === 'line') {

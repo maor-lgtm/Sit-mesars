@@ -1,6 +1,6 @@
 // Forma — אפליקציית מידול ישיר לאייפד ועיפרון
 import { toSTEP } from './step.js';
-import { initKernel, M, v3, edgeFromSegments } from './geo.js';
+import { initKernel, M, v3, edgeFromSegments, edgeCircles } from './geo.js';
 import { GROUND, sketchRegions, curvePts, toWorld, frameFor, packBody, unpackBody, toSTL, parseSTL, meshFromTriangles, arcEnds } from './kernel.js';
 import { Scene3D, THREE, boxOf } from './scene.js';
 import { I } from './icons.js';
@@ -412,6 +412,23 @@ class App {
     }
     if (this.hov) hl.push(this.hov);
     this.scene.setHighlight(hl);
+    this.refreshCenters();
+  }
+  // סימני מרכז (+) לעיגולים וקשתות של גופים — מוצגים בזמן סקיצה ומדידה, כדי שאפשר יהיה להצמיד בדיוק למרכז
+  refreshCenters() {
+    const S = this.scene; const on = !!(this.doc && (this.inSketchMode() || this.tool === 'measure'));
+    const sig = on ? [...S.bodyViews.values()].map((bv) => (bv._g || (bv._g = (this._gN = (this._gN || 0) + 1)))).join('|') : '';
+    if (sig === this._ctrSig) return; this._ctrSig = sig; S.clear('centers'); if (!on) return;
+    const pts = []; const ms = this.modelSize();
+    for (const bv of S.bodyViews.values()) {
+      if (!bv._circles) { try { bv._circles = edgeCircles(bv.edges); } catch (e) { bv._circles = []; } }
+      for (const ci of bv._circles) {
+        const u = v3.norm(Math.abs(ci.ax[2]) < 0.9 ? v3.cross(ci.ax, [0, 0, 1]) : v3.cross(ci.ax, [1, 0, 0])), w = v3.cross(ci.ax, u);
+        const d = Math.min(ci.r * 0.35, ms * 0.015);
+        pts.push(...v3.sub(ci.c, v3.mul(u, d)), ...v3.add(ci.c, v3.mul(u, d)), ...v3.sub(ci.c, v3.mul(w, d)), ...v3.add(ci.c, v3.mul(w, d)));
+      }
+    }
+    if (pts.length) S.groups.centers.add(S.segs(pts, 0x3d6bff, 1.6, { order: 5 }));
   }
   refreshUI() {
     if (!this.doc) return;
@@ -446,7 +463,9 @@ class App {
   }
   edgeItem(e) {
     const edge = edgeFromSegments(e.segs, e.seg);
-    return { kind: 'edge', bodyId: e.bodyId, edge, pts: edgePts(edge), point: e.point };
+    const pts = edgePts(edge);
+    if (edge.kind === 'arc') { const u = edge.u0, w = v3.cross(edge.ax, u), d = edge.r * 0.3; pts.push(...v3.sub(edge.c, v3.mul(u, d)), ...v3.add(edge.c, v3.mul(u, d)), ...v3.sub(edge.c, v3.mul(w, d)), ...v3.add(edge.c, v3.mul(w, d))); }
+    return { kind: 'edge', bodyId: e.bodyId, edge, pts, point: e.point };
   }
   itemKey(it) { return it.kind + ':' + (it.bodyId || it.skId) + ':' + (it.key || it.cid || (it.face !== undefined ? it.face : '') || (it.edge ? JSON.stringify(it.edge).slice(0, 80) : '')); }
   tapSelect(ev) {

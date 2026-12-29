@@ -1,5 +1,5 @@
 // Forma — ציור סקיצות ישיר על כל מישור/פאה, הצמדות, ומידות שאפשר להקליד
-import { v3 } from './geo.js';
+import { v3, edgeCircles } from './geo.js';
 import { GROUND, toWorld, toLocal, frameFor, sameFrame, curvePts, arc3, arcEnds } from './kernel.js';
 import { THREE } from './scene.js';
 import { fmt } from './app.js';
@@ -16,6 +16,9 @@ export function installDraw(P) {
     const hit = S.pickBody(ev.sx, ev.sy);
     const reg = S.pickRegion(ev.sx, ev.sy);
     if (reg && (!hit || reg.depth <= hit.depth + S.wpp * 3)) return { frame: reg.sk.frame, bodyId: reg.sk.bodyId || null };
+    // התחלה במרכז של חור/עיגול (שם אין פאה מתחת לעט): מציירים על מישור השפה של העיגול
+    const cc = this.circleCenterAt(ev);
+    if (cc && (!hit || !hit.info.planar || cc.depth <= hit.depth + S.wpp * 3)) return { frame: cc.frame, bodyId: cc.bodyId };
     // סריקת שטח: ציור על קיר/רצפה סרוקים (כשהם לפני הגוף)
     if (this._scanViews && this._scanViews.size) {
       const sp = this.scanSketchPlane(ev);
@@ -30,6 +33,24 @@ export function installDraw(P) {
     const g = S.toPlane(GROUND, ev.sx, ev.sy);
     if (g && !g.grazing) return { frame: GROUND, bodyId: null };
     return { frame: frameFor([vd.x, vd.y, vd.z], S.target.toArray()), bodyId: null };
+  };
+  // מרכז עיגול של גוף ליד נקודת המגע (בפיקסלים), הקרוב ביותר למצלמה
+  P.circleCenterAt = function (ev) {
+    const S = this.scene; const tol = ev.type === 'touch' ? 22 : 14; const vd = S.viewDir(); const V = [vd.x, vd.y, vd.z];
+    let best = null;
+    for (const bv of S.bodyViews.values()) {
+      if (!bv._circles) { try { bv._circles = edgeCircles(bv.edges); } catch (e) { bv._circles = []; } }
+      for (const ci of bv._circles) {
+        if (Math.abs(v3.dot(ci.ax, V)) < 0.05) continue; // עיגול שנראה מהצד — אין מישור נוח לצייר עליו
+        const q = S.project(ci.c); const d = Math.hypot(q[0] - ev.sx, q[1] - ev.sy); if (d > tol) continue;
+        const depth = S.depth(ci.c);
+        if (!best || depth < best.depth - S.wpp * 2 || (Math.abs(depth - best.depth) <= S.wpp * 2 && d < best.d)) best = { ci, d, depth, bodyId: bv.id };
+      }
+    }
+    if (!best) return null;
+    const n = v3.dot(best.ci.ax, V) < 0 ? v3.mul(best.ci.ax, -1) : best.ci.ax; // viewDir: מהמטרה אל המצלמה — הנורמל פונה אל המצלמה, כמו נורמל של הפאה
+    const ex = this.doc.sketches.find((s) => sameFrame(s.frame, frameFor(n, best.ci.c)));
+    return { frame: ex ? ex.frame : frameFor(n, best.ci.c), bodyId: best.bodyId, depth: best.depth };
   };
   P.beginDraw = function (ev, tool, dragMode) {
     const pl = this.planeAt(ev);
@@ -69,6 +90,15 @@ export function installDraw(P) {
     // קודקודים וצלעות של גופים שנמצאים על המישור
     for (const bv of this.scene.bodyViews.values()) {
       const s = bv.edges; const seen = new Set();
+      // עיגולים וקשתות של הגוף: נקודת מרכז (גם מוטלת על המישור) ו-4 רבעים, בלי נקודות הקטעים הישרים שמרכיבים אותם
+      if (!bv._circles) { try { bv._circles = edgeCircles(s); } catch (e) { bv._circles = []; } }
+      for (const ci of bv._circles) {
+        if (Math.abs(v3.dot(ci.ax, frame.n)) < 0.999) continue;
+        const C = toLocal(frame, ci.c); add([C[0], C[1]], 'center');
+        for (const q of ci.pts) { const Q = toLocal(frame, q); seen.add(Math.round(Q[0] * 1000) + ',' + Math.round(Q[1] * 1000)); }
+        if (ci.closed) for (let k = 0; k < 4; k++) add([C[0] + ci.r * Math.cos(k * Math.PI / 2), C[1] + ci.r * Math.sin(k * Math.PI / 2)], 'quad');
+        else { const A = toLocal(frame, ci.pts[0]), B = toLocal(frame, ci.pts[ci.pts.length - 1]); add([A[0], A[1]], 'end'); add([B[0], B[1]], 'end'); }
+      }
       for (let i = 0; i < s.length / 6; i++) {
         const A = toLocal(frame, [s[i * 6], s[i * 6 + 1], s[i * 6 + 2]]), B = toLocal(frame, [s[i * 6 + 3], s[i * 6 + 4], s[i * 6 + 5]]);
         if (Math.abs(A[2]) < eps && Math.abs(B[2]) < eps) lines.push([[A[0], A[1]], [B[0], B[1]]]);

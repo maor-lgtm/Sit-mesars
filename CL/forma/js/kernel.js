@@ -23,16 +23,21 @@ export function sameFrame(a, b, tol = 1e-4) {
 }
 
 // ---------- עקומות ----------
+function segsFor(r, sweep, fine = 1) {
+  const full = r > 0.01 ? Math.PI / Math.acos(Math.max(-1, 1 - 0.01 / (r * fine))) : 48;
+  return Math.round(Math.max(48, Math.min(360, full)) * sweep / (2 * Math.PI));
+}
 export function curvePts(c, fine = 1) {
   if (c.t === 'line') return [c.a, c.b];
   if (c.t === 'circle') {
-    const n = Math.max(24, Math.min(160, Math.round(c.r * 2 * fine) + 48));
+    // מספר קטעים לפי סטייה של עד ~0.01 מ"מ מהעיגול האמיתי (48 עד 360)
+    const n = segsFor(c.r, 2 * Math.PI, fine);
     const out = []; for (let i = 0; i <= n; i++) { const a = (i / n) * Math.PI * 2; out.push([c.c[0] + c.r * Math.cos(a), c.c[1] + c.r * Math.sin(a)]); }
     out[n] = out[0]; return out;
   }
   if (c.t === 'arc') {
     let sw = c.a1 - c.a0; while (sw <= 0) sw += Math.PI * 2;
-    const n = Math.max(6, Math.round((sw / (Math.PI * 2)) * (Math.min(160, c.r * 2 * fine + 48))));
+    const n = Math.max(6, segsFor(c.r, sw, fine));
     const out = []; for (let i = 0; i <= n; i++) { const a = c.a0 + (sw * i) / n; out.push([c.c[0] + c.r * Math.cos(a), c.c[1] + c.r * Math.sin(a)]); }
     return out;
   }

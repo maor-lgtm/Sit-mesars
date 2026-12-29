@@ -169,6 +169,39 @@ function edgeTool0(body, mesh, edge, r, kind, scale) {
   return { tool, op: convex ? 'cut' : 'add' };
 }
 
+// ---------- כל העיגולים/הקשתות בקבוצת צלעות (למרכזים בהצמדה) ----------
+// מחזיר [{c, ax, r, closed, pts}] — כל שרשרת צלעות דרך קודקודים בדרגה 2 שיושבת על עיגול
+export function edgeCircles(segs) {
+  const n = segs.length / 6; if (!n) return [];
+  const P = (i, k) => [segs[i * 6 + k * 3], segs[i * 6 + k * 3 + 1], segs[i * 6 + k * 3 + 2]];
+  const key = (p) => p.map((x) => Math.round(x * 1e4)).join(',');
+  const adj = new Map();
+  for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) { const kk = key(P(i, k)); if (!adj.has(kk)) adj.set(kk, []); adj.get(kk).push([i, k]); }
+  const used = new Uint8Array(n); const out = [];
+  const deg2 = (p) => (adj.get(key(p)) || []).length === 2;
+  for (let s0 = 0; s0 < n; s0++) {
+    if (used[s0]) continue;
+    // הולכים אחורה עד קצה השרשרת (או סגירה), ואז קדימה ואוספים
+    let start = s0, sk = 0, guard = 0;
+    { let i = s0, k = 0; while (guard++ < n) { const p = P(i, k); if (!deg2(p)) break; const nb = adj.get(key(p)).find(([j]) => j !== i); if (!nb || nb[0] === s0) break; i = nb[0]; k = 1 - nb[1]; start = i; sk = k; } }
+    const pts = [P(start, sk)]; let i = start, k = sk, closed = false; guard = 0;
+    while (guard++ < n) {
+      used[i] = 1; const q = P(i, 1 - k); pts.push(q);
+      if (!deg2(q)) break;
+      const nb = adj.get(key(q)).find(([j]) => j !== i); if (!nb) break;
+      if (nb[0] === start) { closed = true; pts.pop(); break; }
+      if (used[nb[0]]) break;
+      i = nb[0]; k = nb[1];
+    }
+    if (pts.length < 8) continue;
+    const circ = fitCircle(pts); if (!circ) continue;
+    const { c, ax, r } = circ; const tol = 2e-3 * r + 1e-5;
+    if (!pts.every((p) => Math.abs(v3.len(v3.sub(p, c)) - r) < tol && Math.abs(v3.dot(v3.sub(p, c), ax)) < tol)) continue;
+    out.push({ c, ax, r, closed, pts });
+  }
+  return out;
+}
+
 // ---------- זיהוי צלע מתוך קטעי קווים (לבחירת צלעות לרדיוס/שיפוע) ----------
 export function edgeFromSegments(segs, idx) {
   // segs: Float32Array [x1,y1,z1,x2,y2,z2,...]
